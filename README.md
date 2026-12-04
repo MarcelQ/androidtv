@@ -28,6 +28,7 @@
 - Styled subtitles as the film made them, with fonts (Arabic too), size, colour, position, brightness and sync
 - Forced-only subtitles; each show remembers its subtitles and audio, original language by default
 - Subtitle sizes up to 300%, a format tag on every track (ASS, PGS, VobSub), and picture subtitles (PGS and others) drawn by the app
+- A words shield: the sound goes quiet through rude words in the subtitles, which get dotted over too; with no subtitles on screen it reads them quietly, showing nothing (English lists for now)
 - Speed from 0.5x to 2x (OK cycles it); if a stream is refused, the next best one starts by itself
 - Play a link or magnet from Search; a Torrent server setting
 - A short guide for people who update

@@ -43,6 +43,7 @@
 #include "core/tmdb.h"
 #include "core/audorig.h"
 #include "core/parental.h"
+#include "core/profmask.h"
 #include "ui/glass.h"
 #include "core/rating.h"
 #include "core/hproxy.h"
@@ -562,11 +563,16 @@ static void sub_begin(void) { SL.tok++; SL.at = SL.waitAt = now_(); SL.checkAt =
 static void sub_reset(void) { probesFilm = 0; unsigned t = SL.tok + 1; memset(&SL, 0, sizeof SL); SL.tok = t; memset(embKind, 0, sizeof embKind); memset(embTag, 0, sizeof embTag); }
 static void tv_text_again(void) { P.txtAgainAt = 0; P.txtAgain = SL.tv && !strncmp(P.curSub, "emb:", 4) ? atoi(P.curSub + 4) + 1 : 0; } /* the same file loaded again in the film (the torrent again, the fallback URL): a new stream starts with no subtitle track of its own */
 static int tv_has_text(int n) { VidTrack t[24]; int k = video_text_tracks(t, 24); for (int i = 0; i < k; i++) if (t[i].idx == n) return 1; return 0; }
+static int pm_mode(void);            /* (the words shield, below: off / sound / words) */
+static int pm_want_plain(void);      /* (its dots only reach plain drawing: styled SubStation must stand aside) */
+static void pm_stop_reading(void);   /* (no more quiet reading this title: its looks are used up) */
+static int pmQuiet, pmQuietWant;     /* pmQuiet: the shield's own silent choice, lines read and nothing drawn; pmQuietWant: set just before such a choice, consumed by set_emb_sub / set_ext_sub */
+static void pm_sub_quiet(int on);    /* (carries the choice above through the usual paths) */
 static const char *play_url(void); /* (the address the TV loads: the app's relay or the file's own; below) */
 static void film_ctx(void); /* (a stream's run for the reports; below) */
 static int ctx_playing_soon; /* (the reports' "playing" line written again once the converted stream plays) */
 static int picPend; /* a picture track chosen before the decoders were looked for (n + 1): applied the moment they are, dropped by any other choice */
-static void subs_off(void) { picPend = 0; sync_stop(0); snprintf(P.curSub, sizeof P.curSub, "off"); subs_free(P.cues, P.ncues); P.cues = NULL; P.ncues = 0; sub_begin(); SL.wait = 0; video_select_text(-1); if (mkv) mkv_select(mkv, -1); fprintf(stderr, "[subs] off\n"); refresh_tray(4); }
+static void subs_off(void) { pm_sub_quiet(pmQuietWant); pmQuietWant = 0; picPend = 0; sync_stop(0); snprintf(P.curSub, sizeof P.curSub, "off"); subs_free(P.cues, P.ncues); P.cues = NULL; P.ncues = 0; sub_begin(); SL.wait = 0; video_select_text(-1); if (mkv) mkv_select(mkv, -1); fprintf(stderr, "[subs] off\n"); refresh_tray(4); }
 static void set_ext_sub(int list, const SubEntry *e);
 static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
   if (!P.open || (unsigned)(uintptr_t)ud != SL.tok || strncmp(P.curSub, "ext:", 4)) { subs_free(cues, n); return; } /* another choice since */
@@ -574,8 +580,9 @@ static void on_sub_cues(int status_, Cue *cues, int n, void *ud) {
   subs_free(cues, n);
   if (status_ <= 0 && !SL.retry) { SL.retry = 1; fprintf(stderr, "[subs] external: no answer, asking once more\n"); subs_load_lang(P.curSub + 4, P.pick.lang, on_sub_cues, (void *)(uintptr_t)SL.tok); return; } /* one network hiccup */
   fprintf(stderr, "[subs] external: failed (HTTP %d, %s)\n", status_, status_ >= 200 && status_ < 300 ? "nothing readable in it" : "no file");
-  toast(T("Couldn’t load these subtitles"), 3000, NULL);
-  snprintf(P.curSub, sizeof P.curSub, "off"); SL.wait = 0; refresh_tray(4); /* the tray tells the truth: nothing is on */
+  if (pmQuiet) { snprintf(P.curSub, sizeof P.curSub, "off"); pmQuiet = 0; pm_stop_reading(); } /* (the shield reading in silence: this file failed: no fuss, and no more looking this title) */
+  else { toast(T("Couldn’t load these subtitles"), 3000, NULL); snprintf(P.curSub, sizeof P.curSub, "off"); }
+  SL.wait = 0; refresh_tray(4); /* the tray tells the truth: nothing is on */
 }
 /* a downloaded subtitle is known by the list it came from and its identity there (the same file can be in both lists,
    or twice in one from two addons): only that row is ticked, whatever the lists become after */
@@ -583,6 +590,7 @@ static int sub_is(int list, const SubEntry *e) { return list && P.pick.list == l
 static int sub_is_arabic(void);
 static int sub_row(int list, const SubEntry *l, int n) { for (int i = 0; i < n; i++) if (sub_is(list, &l[i])) return i; return -1; }
 static void set_ext_sub(int list, const SubEntry *e) {
+  pm_sub_quiet(pmQuietWant); pmQuietWant = 0; /* (the shield's own pick arrives in silence; any other choice is the usual visible one) */
   picPend = 0;
   const char *u = e->url; sync_stop(0); snprintf(P.curSub, sizeof P.curSub, "ext:%s", u); P.pick.list = list; snprintf(P.pick.addon, sizeof P.pick.addon, "%s", e->addon); snprintf(P.pick.lang, sizeof P.pick.lang, "%s", e->lang); subs_free(P.cues, P.ncues); P.cues = NULL; P.ncues = 0; video_select_text(-1); if (mkv) mkv_select(mkv, -1);
   sub_begin(); fprintf(stderr, "[subs] chose external %s\n", u); subs_load_lang(u, e->lang, on_sub_cues, (void *)(uintptr_t)SL.tok); refresh_tray(4);
@@ -613,6 +621,7 @@ static void pics_preload(int listOpen) { int pic = 0, txt = 0; for (int i = 0; i
 static int pics_ours(int i) { return i >= 0 && i < 16 && embKind[i] == 3 && P.mkvTracksOk && mkv && pics_here() && picsubs_available(); }
 static int pics_ours_n(int n) { for (int i = 0; i < P.nEmb && i < 16; i++) if (P.emb[i].idx == n) return pics_ours(i); return 0; }
 static void set_emb_sub(int n) {
+  pm_sub_quiet(pmQuietWant); pmQuietWant = 0; /* (the shield's own pick arrives in silence; any other choice is the usual visible one) */
   int pic = 0; for (int i = 0; i < P.nEmb && i < 16; i++) if (P.emb[i].idx == n && embKind[i] == 3) pic = 1; /* (pictures: the TV draws them, or this app does: pics_ours) */
   int ours = pic && pics_ours_n(n); picPend = 0;
   if (pic && !ours && pics_here() && P.mkvTracksOk && mkv && !picsubs_known()) { /* (the decoders still being looked for: chosen now, its row waiting, applied when they are known; never refused) */
@@ -633,12 +642,19 @@ static void set_emb_sub(int n) {
    brightness (styled lines keep their own colours and boxes), 2 nothing (pictures, or lines the TV draws) */
 int player_sub_scope(void);
 static void sub_check(void) {
-  if (!SL.mkv || strncmp(P.curSub, "emb:", 4) || now_() < SL.checkAt) return; SL.checkAt = now_() + .25;
+  if (!SL.mkv || strncmp(P.curSub, "emb:", 4) || now_() < SL.checkAt) return; SL.checkAt = now_() + .25; /* (while the shield reads its lines in silence, nothing is told or switched around them: pmQuiet guards every notice below) */
   int n = atoi(P.curSub + 4), st = mkv_track_status(mkv, n), k = -1; for (int i = 0; i < P.nEmb; i++) if (P.emb[i].idx == n) k = i;
   if (st > 0 && SL.wait) { SL.wait = 0; if (SL.tv && !SL.failed) { SL.tv = 0; video_select_text(-1); } if (!SL.ready) fprintf(stderr, "[subs] embedded #%d ready in %.1f s\n", n, now_() - SL.at); SL.ready = 1; refresh_tray(4); }
   else if (!st && !SL.wait && !SL.failed) { SL.wait = 1; SL.waitAt = now_(); refresh_tray(4); } /* after a seek, or the reader fell behind: reading the new spot */
   else if (st < 0 && !SL.failed) { SL.failed = 1; SL.wait = 0;
     if (tv_has_text(n)) { if (!SL.tv) video_select_text(n); SL.tv = 1; fprintf(stderr, "[subs] embedded #%d: the file can't be read here (%s): the TV draws it\n", n, mkv_error(mkv)); }
+    else if (pmQuiet && (P.nExt || P.nAdx)) { mkv_select(mkv, -1); /* (the shield, in silence: an embedded track that cannot be read here gives way to a file from the lists) */
+      const SubEntry *e = NULL; int src = 0; const char *w = want_sub();
+      for (int pass = 0; pass < 2 && !e; pass++) { const char *wq = pass ? "eng" : (*w ? w : "eng");
+        for (int s2 = 0; s2 < 2 && !e; s2++) for (int i = 0; i < (s2 ? P.nAdx : P.nExt) && !e; i++) { const SubEntry *ee = s2 ? &P.adx[i] : &P.ext[i];
+          if (lang_match(ee->lang, wq) && (!strcmp(ee->lang, "eng") || profmask_lang(plat_asset_dir(), ee->lang))) { e = ee; src = s2 + 1; } } }
+      if (e) { fprintf(stderr, "[shield] embedded #%d can't be read here (%s): an addon's file in silence\n", n, mkv_error(mkv)); pmQuietWant = 1; set_ext_sub(src, e); }
+      else { fprintf(stderr, "[shield] embedded #%d can't be read here (%s): nothing else to read, silent\n", n, mkv_error(mkv)); pm_stop_reading(); snprintf(P.curSub, sizeof P.curSub, "off"); pmQuiet = 0; mkv_select(mkv, -1); } }
     else { fprintf(stderr, "[subs] embedded #%d: the file can't be read here (%s)\n", n, mkv_error(mkv)); toast(T("Subtitle extraction failed"), 3000, NULL); snprintf(P.curSub, sizeof P.curSub, "off"); mkv_select(mkv, -1); }
     refresh_tray(4); }
   else if (!st && SL.wait && !SL.tv && now_() - SL.waitAt > 6 && k >= 0 && embKind[k] == 1 && tv_has_text(n)) { SL.tv = 1; video_select_text(n); fprintf(stderr, "[subs] embedded #%d %s: the TV draws it meanwhile\n", n, SL.ready ? "fell behind the playhead (the server slow or busy)" : "still being read"); } /* (mid-film too: lines read fine for an hour, then a busy server held the reader back and they waited, loading, until it caught up) */
@@ -661,7 +677,7 @@ static double sync_map(double t, double *rate);
 static int demoAssOurs, assReal; /* the Player studio's styled sample is the one open; the film itself wants styled drawing */
 static void ass_sync(void) {
   { static char seen[16]; const char *v = store_get("subsAssStyle", "styled"); if (strcmp(v, seen)) { if (seen[0]) P.assPlain = 0; snprintf(seen, sizeof seen, "%s", v); } } /* the viewer chose again (the Player studio, Settings): styled lines are tried again, the "too heavy" kept only until then */
-  int n = -1, k = -1, styled = !P.assPlain && strcmp(store_get("subsAssStyle", "styled"), "plain"); mkv_keep_raw(strcmp(store_get("subsAssStyle", "styled"), "plain") != 0); /* (Plain: the events' plain text only, as before; Styled: kept whole, a switch never re-reads) */
+  int n = -1, k = -1, styled = !P.assPlain && strcmp(store_get("subsAssStyle", "styled"), "plain") && !pm_want_plain() && !pmQuiet; /* (the words shield's dots only reach plain drawing: while it hides words, styled goes aside; and its silent lines never open libass at all) */ mkv_keep_raw(strcmp(store_get("subsAssStyle", "styled"), "plain") != 0); /* (Plain: the events' plain text only, as before; Styled: kept whole, a switch never re-reads) */
   if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && !SL.tv && mkv && styled) { n = atoi(P.curSub + 4); for (int i = 0; i < P.nEmb; i++) if (P.emb[i].idx == n) k = i; }
   int ext = styled && !strncmp(P.curSub, "ext:", 4) && extAss && extAssTok == SL.tok && P.ncues;
   int want = ext || (k >= 0 && embKind[k] == 2);
@@ -744,6 +760,80 @@ static void auto_sub_(void) {
   if (*pk && !P.extLoading && !P.adxLoading && *want_sub() && !lang_match(w, want_sub())) { /* this show's language not in this episode, every list in: the settings' */
     fprintf(stderr, "[subs] no %s for this show here: the settings' %s\n", w, want_sub()); pk = ""; pn = ""; w = want_sub(); goto again; }
 }
+/* ---- the words shield (core/profmask.c): rude words found in the subtitle lines the app reads anyway. The sound
+   goes quiet through their time windows (the hush), and mode "words" dots them over in the lines drawn here. It
+   works even with no subtitles on screen: with none chosen, the shield loads a readable track of its own — a text
+   track of the file it reads, or one of the lists' files — and finds its words in silence, nothing shown (the info
+   chip says it is reading quietly). Only what this app can read: its own plain and SubStation lines, and a file's
+   text track it reads; never the tracks the TV draws itself or picture subtitles (their words never pass through
+   here). The words ride the subtitles' time domain, so Auto-sync and the Delay setting are followed as they are. ---- */
+static int pm_mode(void) { const char *v = store_get("wordShield", "off"); return !strcmp(v, "sound") ? 1 : !strcmp(v, "words") ? 2 : 0; }
+static struct { PmTable *tbl; double w[900][2]; int n, full, muted, off, give, cueAt; double giveAt, tryAt; unsigned tok, gen; double scanTo; } PM;
+#define PM_LEAD 0.18   /* the half-vowel before a word starts */
+#define PM_TAIL 0.30   /* and after it ends */
+#define PM_CAP 6.0     /* one line is hushed through at most: a whole page of rude words stops being a hush */
+static void pm_reset(void) { memset(&PM, 0, sizeof PM); pmQuiet = 0; } /* (a film's own state: the counters rest with it) */
+static void pm_stop_reading(void) { PM.give = 3; }                     /* (the title has nothing readable for the shield: its looks are used up) */
+static void pm_sub_quiet(int on) { if (on && strncmp(P.curSub, "off", 3)) return; pmQuiet = on; } /* (set_emb_sub and set_ext_sub: the shield's own choice arrives silently) */
+static void pm_lang_set(const char *lang) { /* the lines' language: its list, or none (a language with no rude list here) */
+  PmTable *t = profmask_lang(plat_asset_dir(), lang && *lang ? lang : "eng");
+  if (PM.tbl != t) { PM.tbl = t; PM.n = PM.full = 0; PM.scanTo = 0; } }
+static int pm_wired(void) { return strncmp(P.curSub, "off", 3) && !live_title() && !P.isTrailer && (SL.mkv ? !SL.tv : 1); } /* (a channel: its stream runs past the app at its own pace, never; the TV holds a track it draws itself: its words never come here) */
+static int pm_words_shown(void) { return pm_mode() == 2 && pm_wired() && PM.tbl; } /* (the drawn lines get dotted) */
+static int pm_want_plain(void) { return pm_words_shown(); } /* styled SubStation keeps its own layout: this app's dots only reach its plain lines */
+static double pm_gather(int n, double lo, double hi, int depth) { /* the file's lines read so far between lo and hi: their rude words' windows; the far end of what it saw (the scan goes no further: the reader may not have got there yet) */
+  if (lo >= hi) return hi;
+  static MkvLine ls[48]; static char b[8192]; int k = mkv_lines_in(mkv, n, lo, hi, ls, 48, b, sizeof b);
+  if (k > 48 && depth < 4) return fmax(pm_gather(n, lo, (lo + hi) / 2, depth + 1), pm_gather(n, (lo + hi) / 2, hi, depth + 1)); /* more than the buffer: the span halves, nothing is let go */
+  double to = lo;
+  for (int i = 0; i < k; i++) { if (ls[i].e > to) to = ls[i].e;
+    if (profmask_line(PM.tbl, ls[i].t)) PM.n = profmask_add(PM.w, PM.n, ls[i].s - PM_LEAD, ls[i].e + PM_TAIL, PM_CAP, (int)(sizeof PM.w / sizeof PM.w[0]), &PM.full); }
+  return to; }
+static void pm_scan_ext(double lim) { /* the downloaded lines, in order: their windows up to lim, resuming where the last look left off */
+  while (PM.cueAt < P.ncues && P.cues[PM.cueAt].s < lim) { const Cue *c = &P.cues[PM.cueAt++];
+    if (profmask_line(PM.tbl, c->t)) PM.n = profmask_add(PM.w, PM.n, c->s - PM_LEAD, c->e + PM_TAIL, PM_CAP, (int)(sizeof PM.w / sizeof PM.w[0]), &PM.full); } }
+static void pm_evict(double t) { /* the hush window table is full: let go of the windows well behind the playhead, so the rest of the film keeps its protection */
+  if (!PM.full) return; int k = 0; while (k < PM.n && PM.w[k][1] < t - 5) k++; if (!k) return;
+  memmove(PM.w, PM.w + k, (size_t)(PM.n - k) * sizeof PM.w[0]); PM.n -= k; PM.full = 0; }
+static int pm_pick_sub(void) { /* nothing is shown: the shield looks for lines it can read — a text track of the file, else one of the lists' files. The viewer's reading language first, then any language its word list knows (English, for now). The choice arrives in silence: the quiet flag is set by set_emb_sub / set_ext_sub on this path only, and it never draws or notifies */
+  const char *w = want_sub(); int got = 0; char lang[24] = "";
+  if (PM.give >= 3) return -1;                                        /* this film's looks are used up: it rests in silence */
+  for (int pass = 0; pass < 2 && !got; pass++) {
+    const char *wq = pass ? "eng" : (*w ? w : "eng");
+    if (P.mkvTracksOk && mkv && P.dts.conv != 1) for (int j = 0; j < P.nEmb && j < 16; j++) { const char *tl = P.emb[j].lang;
+      if ((embKind[j] == 1 || embKind[j] == 2) && lang_match(P.emb[j].lang, wq) && (!strcmp(tl, "eng") || profmask_lang(plat_asset_dir(), tl))) { snprintf(lang, sizeof lang, "%s", tl); pmQuietWant = 1; set_emb_sub(P.emb[j].idx); got = 1; break; } }
+    if (!got) for (int src = 0; src < 2 && !got; src++) for (int i = 0; i < (src ? P.nAdx : P.nExt) && !got; i++) { const SubEntry *e = src ? &P.adx[i] : &P.ext[i];
+      if (lang_match(e->lang, wq) && (!strcmp(e->lang, "eng") || profmask_lang(plat_asset_dir(), e->lang))) { snprintf(lang, sizeof lang, "%s", e->lang); pmQuietWant = 1; set_ext_sub(src + 1, e); got = 1; } }
+    if (got) fprintf(stderr, "[shield] reading the subtitles in silence (%s): the words hush without showing them\n", lang[0] ? lang : "?"); }
+  if (got) return 1;
+  if (P.extLoading || P.adxLoading) return 0;                        /* the lists are still coming: it looks again next second */
+  if (P.embKnown && P.mkvTracksOk && now_() - PM.giveAt > 10) { PM.giveAt = now_(); if (++PM.give >= 3) { fprintf(stderr, "[shield] nothing here to read the words from: silent this film\n"); return -1; } } /* everything is in and nothing here can be read: one more look after a while, then it rests */
+  return 0; }
+static void pm_tick(void) {
+  int m = pm_mode();
+  if (!m && PM.off) return;                                     /* off and nothing left running: the quiet path of every film */
+  if (!m) pmQuiet = 0;                                          /* the shield off mid-film (a restart, say): its silent choice now stands as the subtitles the viewer has chosen to show */
+  if (!P.live || P.isTrailer || P.pw.on) { if (PM.muted) { video_set_volume(100, 150); PM.muted = 0; } if (pmQuiet) subs_off(); pm_reset(); PM.off = !m; return; } /* (the picture of this title not running yet, a trailer, the previews first: the sound is left as it is; channels are refused by pm_wired and the quiet look below) */
+  PM.off = 0;
+  if (PM.tok != SL.tok) {                                       /* a subtitle chosen (or none): start its windows anew */
+    PM.tok = SL.tok; PM.n = PM.full = 0; PM.cueAt = 0; PM.scanTo = 0; PM.gen = cueTimesGen;
+    char lang[24] = "";
+    if (!strncmp(P.curSub, "ext:", 4)) snprintf(lang, sizeof lang, "%s", P.pick.lang);
+    else if (!strncmp(P.curSub, "emb:", 4)) { int nn = atoi(P.curSub + 4); for (int i = 0; i < P.nEmb && i < 16; i++) if (P.emb[i].idx == nn) snprintf(lang, sizeof lang, "%s", P.emb[i].lang); }
+    pm_lang_set(lang); }
+  if (m && !strcmp(P.curSub, "off") && P.started && !live_title() && P.embKnown && P.mkvTracksOk && !P.extLoading && !P.adxLoading && now_() - P.openedAt > 15 && now_() - PM.tryAt > 1) { PM.tryAt = now_(); pm_pick_sub(); } /* nothing is shown and the film runs: once the file's tracks and the lists are in, and the usual automatic choice has had its moment, the shield looks for lines to read — quietly; a title with nothing readable anywhere rests in silence (the log says why) */
+  if (!pm_wired() || !PM.tbl) { if (PM.muted) { video_set_volume(100, 150); PM.muted = 0; } PM.n = 0; return; } /* nothing wired in (none chosen, the TV drew it away, live), or this subtitle's language has no rude list here */
+  if (video_state() != VID_PLAYING) return;                     /* paused or seeking: the sound rests where it stands */
+  double t = video_time() - P.subDelay;
+  if (PM.gen != cueTimesGen) { PM.gen = cueTimesGen; if (!strncmp(P.curSub, "ext:", 4)) { PM.n = 0; PM.full = 0; PM.cueAt = 0; } } /* Auto-sync moved the lines in place: their windows are made again, the scan below resumes them */
+  static double scanAt;
+  if (PM.tok == SL.tok && now_() - scanAt > 1) { scanAt = now_();
+    if (!strncmp(P.curSub, "ext:", 4)) pm_scan_ext(t + 60);     /* the file's lines are all here: read on a minute ahead of the playhead */
+    else { int nn = atoi(P.curSub + 4); double hi = fmin(PM.scanTo + 150, t + 60); /* the reader's harvest follows the playhead: take what it has read, no further (a seek ahead re-reads the ground it missed) */
+      if (PM.scanTo < t - 20) PM.scanTo = t - 20; if (hi > PM.scanTo) PM.scanTo = pm_gather(nn, PM.scanTo, hi, 0); }
+    pm_evict(t); }
+  int in = profmask_at(PM.w, PM.n, t);
+  if (in && !PM.muted) { video_set_volume(0, 60); PM.muted = 1; } else if (!in && PM.muted) { video_set_volume(100, 150); PM.muted = 0; } }
 /* a trailer's captions (IMDb's or YouTube's): handed over with the trailer, read when the CC button turns them on */
 static TrailerSub trSubs[TRAILER_MAX_SUBS], trNext[TRAILER_MAX_SUBS]; static int trSubsN, trNextN;
 void player_trailer_subs(const TrailerSub *subs, int n) { if (n > TRAILER_MAX_SUBS) n = TRAILER_MAX_SUBS; if (n < 0 || !subs) n = 0; if (n) memcpy(trNext, subs, n * sizeof *subs); trNextN = n; }
@@ -2248,7 +2338,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   cJSON *meta = P.meta; P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear();
   char id[SB_ID]; snprintf(id, sizeof id, "%s", P.id); char name[256]; snprintf(name, sizeof name, "%s", P.name); char poster[512]; snprintf(poster, sizeof poster, "%s", P.poster); char bg[512]; snprintf(bg, sizeof bg, "%s", P.bg); char logo[512]; snprintf(logo, sizeof logo, "%s", P.logo); unsigned subReq = P.subReq, adxReq = P.adxReq;
   char v[SB_VID]; snprintf(v, sizeof v, "%s", vid && *vid ? vid : id);
-  sync_stop(0); memset(&P, 0, sizeof P); sub_reset(); P.subReq = subReq; P.adxReq = adxReq; P.open = 1; P.openedAt = now_(); P.seekT = -1; P.curAud = -1; snprintf(P.curSub, sizeof P.curSub, "off");
+  sync_stop(0); memset(&P, 0, sizeof P); sub_reset(); pm_reset(); P.subReq = subReq; P.adxReq = adxReq; P.open = 1; P.openedAt = now_(); P.seekT = -1; P.curAud = -1; snprintf(P.curSub, sizeof P.curSub, "off");
   snprintf(P.type, sizeof P.type, "%s", type); snprintf(P.id, sizeof P.id, "%s", id); snprintf(P.vid, sizeof P.vid, "%s", v); if (aud_original_mode()) (void)tmdb_orig_lang(P.id); /* (Original audio: its language on its way while the film loads) */ snprintf(P.name, sizeof P.name, "%s", name); snprintf(P.poster, sizeof P.poster, "%s", poster); snprintf(P.bg, sizeof P.bg, "%s", bg); snprintf(P.logo, sizeof P.logo, "%s", logo);
   P.meta = meta; P.ext = keep; P.nExt = nkeep; P.adx = keepA; P.nAdx = nkeepA; P.startAt = startAt; aspect_load(); set_status(""); if (!again) plRate = 1; video_set_rate(again ? plRate : 1); /* (the speed: kept for the next episode, 1x for a new title) */
   if (!strcmp(P.type, "series")) { const char *c = strrchr(P.vid, ':'); if (c && c > P.vid) { const char *q = c - 1; while (q > P.vid && *q != ':') q--; if (*q == ':') { P.season = atoi(q + 1); P.episode = atoi(c + 1); } } } /* known from the id, the metadata or not */
@@ -2476,7 +2566,7 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   *pos = video_time(); *du = dur();
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
-static void finish_close(void) { if (hub_on() && hub_player_mode()) hub_close(); /* (one from Home stays: it is the page) */ { extern void detail_refresh_watched(void); detail_refresh_watched(); } /* the title page under it: its ticks as they are now */ sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; } p2p_player_closed(); p2pTok++; metaTok++; P.open = 0; P.closing = 0; if (P.meta) cJSON_Delete(P.meta); P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear(); memset(&P, 0, sizeof P); sub_reset(); free(extAss); extAss = NULL; app_refresh_boards(); }
+static void finish_close(void) { if (hub_on() && hub_player_mode()) hub_close(); /* (one from Home stays: it is the page) */ { extern void detail_refresh_watched(void); detail_refresh_watched(); } /* the title page under it: its ticks as they are now */ sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; } p2p_player_closed(); p2pTok++; metaTok++; P.open = 0; P.closing = 0; if (P.meta) cJSON_Delete(P.meta); P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear(); memset(&P, 0, sizeof P); sub_reset(); pm_reset(); free(extAss); extAss = NULL; app_refresh_boards(); }
 static int closeNext, closeSim, closeArt; static double closeAt, closeT0; /* closeArt: closed on the loading screen (its line and words fade as the logo flies back) */
 /* what plays, for a crash report's context (core/crashrep.c reads the last such line): its kind, container, picture and
    sound, and torrent / HLS / direct / the phone's file; never a title or an address */
@@ -2590,6 +2680,9 @@ static void info_update(void) {
   if (!strncmp(P.curSub, "emb:", 4)) { int nn = atoi(P.curSub + 4); for (int i = 0; i < P.nEmb; i++) if (P.emb[i].idx == nn) { char lb[120]; emb_label(i, lb, sizeof lb); snprintf(sub, sizeof sub, "%s · %s", lb, T("In the file")); } }
   else if (!strncmp(P.curSub, "ext:", 4)) { int i = sub_row(1, P.ext, P.nExt); if (i >= 0) { const char *ln = lang_name(P.ext[i].lang); snprintf(sub, sizeof sub, "%s · %s", *ln ? ln : T(P.ext[i].name), T("External")); }
     if ((i = sub_row(2, P.adx, P.nAdx)) >= 0) { const char *ln = lang_name(P.adx[i].lang); snprintf(sub, sizeof sub, "%s · %s", *ln ? ln : T(P.adx[i].name), P.adx[i].addon); } }
+  const char *shld = ""; int shm = pm_mode(); /* (the words shield: it is on, and whether it reads its lines quietly or in the open) */
+  if (shm && strcmp(P.curSub, "off") && !live_title()) shld = shm == 2 ? T("Words shield on") : T("Words shield · sound");
+  else if (shm && !live_title() && pmQuiet) shld = T("Words shield · reading quietly");
   struct { const char *t, *icon; int bold, sep; } nw[8]; int n = 0;
   if (P.res && *P.res) { nw[n].t = P.res; nw[n].icon = NULL; nw[n].bold = 1; nw[n++].sep = 0; }
   if (fmt[0]) { nw[n].t = fmt; nw[n].icon = NULL; nw[n].bold = 0; nw[n++].sep = 0; }
@@ -2597,6 +2690,7 @@ static void info_update(void) {
   if (n && (aud[0] || sub[0])) { nw[n].t = "|"; nw[n].icon = NULL; nw[n].bold = 0; nw[n++].sep = 1; }
   if (aud[0]) { nw[n].t = aud; nw[n].icon = "p_spk"; nw[n].bold = 0; nw[n++].sep = 0; }
   if (sub[0]) { nw[n].t = sub; nw[n].icon = "p_cc"; nw[n].bold = 0; nw[n++].sep = 0; }
+  if (shld) { nw[n].t = shld; nw[n].icon = "p_spk"; nw[n].bold = 0; nw[n++].sep = 0; }
   double now = now_();
   for (int i = 0; i < n; i++) {
     int kept = i < P.nchip && P.chip[i].sep == nw[i].sep && P.chip[i].icon == nw[i].icon && !strcmp(P.chip[i].t, nw[i].t);
@@ -2809,7 +2903,7 @@ void player_tick(float dt) {
   if (ctx_playing_soon && video_state() == VID_PLAYING) { ctx_playing_soon = 0; ctx_playing(); }
   if (!P.isTrailer && video_state() == VID_PLAYING && now_() - P.hdrAt >= 2) { P.hdrAt = now_(); char h[24] = ""; video_hdr(h, sizeof h); if (!h[0]) snprintf(h, sizeof h, "?"); /* the TV's own report, followed through the film: one string a change */
     if (strcmp(h, P.hdrNow) && P.hdrN < 6) { char tt[16]; fmt_time(video_time(), tt, sizeof tt); size_t l = strlen(P.hdrTrail); snprintf(P.hdrTrail + l, sizeof P.hdrTrail - l, "%s%s from %s", l ? ", " : "", h, tt); snprintf(P.hdrNow, sizeof P.hdrNow, "%s", h); P.hdrN++; } } /* (the converted stream plays: the reports' line says so) */
-  sub_check(); ass_sync(); pics_sync(); fmt_probe_tick();
+  sub_check(); ass_sync(); pics_sync(); fmt_probe_tick(); pm_tick();
   sp_hold(P.dts.conv == 1); /* (a conversion opening: the previews wait until its stream plays) */
   if (P.pw.on && P.dts.conv) pw_end("a conversion: the film first"); /* (no previews-first wait while converting) */
   sk_tick(); loc_apply();
@@ -3022,6 +3116,7 @@ static void draw_subs_lines(void) {
   if (picsubs_on()) { pics_draw(); return; } /* (pictures drawn here) */
   if (!strncmp(P.curSub, "emb:", 4) && SL.mkv && !SL.tv && mkv) { /* the file's own lines (the TV draws them while it holds the track) */
     MkvLine ls[8]; static char tb[4096]; int n = mkv_lines_at(mkv, atoi(P.curSub + 4), video_time() - P.subDelay, ls, 8, tb, sizeof tb); if (!n) return; subDrew = 1;
+    if (pm_words_shown()) for (int i = 0; i < n; i++) if (*ls[i].t) profmask_redact(PM.tbl, (char *)ls[i].t); /* (the words shield: dotted over in this buffer, the file's own lines never touched) */
     if (!SL.shown) { SL.shown = 1; fprintf(stderr, "[subs] first line on screen %.1f s after the choice: \"%.40s\"\n", now_() - SL.at, ls[0].t); }
     const SubStyle *sst = sub_style(); int px = sst->px; uint32_t col = sst->col, ol = sst->ol; float bo = sst->bo;
     float lh = px * 1.35f, stackY = SB_H - bottom; int en = atoi(P.curSub + 4), flat = 0; for (int i = 0; i < P.nEmb && i < 16; i++) if (P.emb[i].idx == en) flat = embKind[i] == 2; /* a SubStation track shown plain: its lines at the bottom in the viewer's style, as an addon's .ass is (no place, alignment or colour of the file's) */
@@ -3044,10 +3139,11 @@ static void draw_subs_lines(void) {
   const SubStyle *st = sub_style(); int px = st->px; uint32_t col = st->col, ol = st->ol; float bo = st->bo;
   float lh = px * 1.35f;
   /* the shown cues' lines, split and measured once while they stay up */
-  static struct { const Cue *a, *b; unsigned gen; int px, lines; char buf[4096]; char *lp[12]; float mw; } SC;
+  static struct { const Cue *a, *b; unsigned gen; int px, shld, lines; char buf[4096]; char *lp[12]; float mw; } SC;
   const Cue *ca = show[0], *cb = ns > 1 ? show[1] : NULL;
-  if (SC.a != ca || SC.b != cb || SC.gen != ix->gen || SC.px != px) { SC.a = ca; SC.b = cb; SC.gen = ix->gen; SC.px = px;
+  if (SC.a != ca || SC.b != cb || SC.gen != ix->gen || SC.px != px || SC.shld != pm_words_shown()) { SC.a = ca; SC.b = cb; SC.gen = ix->gen; SC.px = px; SC.shld = pm_words_shown(); /* (the shield can change while a line is up: its words come and go at once) */
     char all[4096] = ""; for (int i = 0; i < ns; i++) { size_t l = strlen(all); snprintf(all + l, sizeof all - l, "%s%s", i ? "\n" : "", show[i]->t); }
+    if (SC.shld) profmask_redact(PM.tbl, all); /* (the cues keep their words: only the copy shown is dotted) */
     SC.lines = 0; snprintf(SC.buf, sizeof SC.buf, "%s", all); for (char *c = strtok(SC.buf, "\n"); c && SC.lines < 12; c = strtok(NULL, "\n")) SC.lp[SC.lines++] = c;
     SC.mw = 0; for (int i = 0; i < SC.lines; i++) SC.mw = fmaxf(SC.mw, text_width(SC.lp[i], px, subw(), 0)); }
   sub_lines_draw(SC.lp, SC.lines, SC.mw, SB_H - bottom - SC.lines * lh, px, col, ol, bo);
@@ -3055,7 +3151,7 @@ static void draw_subs_lines(void) {
 /* while the position is set: a sample line in the viewer's style where the subtitles will sit, when none shows */
 static void draw_subs_(void);
 /* the subtitles */
-static void draw_subs(void) { draw_subs_(); } /* (at their own brightness under every tray: an open tray lifts them over it, never dims them) */
+static void draw_subs(void) { if (pmQuiet) return; draw_subs_(); } /* (at their own brightness under every tray: an open tray lifts them over it, never dims them; and while the shield reads its lines in silence, nothing of them shows: not even the style's sample) */
 static void draw_subs_(void) {
   subDrew = 0; draw_subs_lines(); float a = P.posA.v;
   if (asssubs_on()) { asssubs_sample(a > 0.01f || (P.mode == 7 && pstudio_on_subs() && !demoAssOurs)); return; } /* (the Player studio on Subtitles: as while a style is set) */
