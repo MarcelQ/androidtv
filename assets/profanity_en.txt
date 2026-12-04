@@ -1,0 +1,106 @@
+# The words shield's rude list for English. One pattern a line; blank lines and lines
+# starting with # are ignored. A letter stands for itself; '*' any one character;
+# '#' one or more censor characters (the *, &, ! and dashes a subtitle itself uses to
+# hide a word); '^' exactly one; '~' an optional single space or dash. Matching minds
+# no case, folds accents (é = e), number-for-letter swaps (1 = i, 3 = e, 0 = o, 5 = s)
+# and typographic dashes to the plain one, and always needs whole words around it
+# (so "class", "assassin" and "cocktail" are safe).
+# Soft words (damn, hell, bloody) stay out on purpose: add them below if you want them
+# hushed too. Keep this file in step with the built-in list in src/core/profmask.c.
+fuck
+fucks
+fucked
+fucker
+fuckers
+fuckin
+fucking
+fuckhead
+fuckheads
+fuckwit
+fuckwits
+motherfuck
+motherfucker
+motherfuckers
+motherfucking
+clusterfuck
+f#ck
+f#k
+f#
+shit
+shits
+shite
+shitty
+shithead
+shitheads
+s#it
+sh#t
+dipshit
+bullshit
+bullsh#t
+bitch
+bitches
+bitched
+bitching
+b#tch
+cunt
+cunts
+c#nt
+ass
+asses
+asshole
+assholes
+a##hole
+a-hole
+asswipe
+asswipes
+bastard
+bastards
+jackass
+jackasses
+dumbass
+arse
+arses
+bollocks
+piss
+pissed
+pissing
+prick
+pricks
+p#ick
+dick
+dicks
+d#ck
+dickhead
+twat
+twats
+tw#t
+wanker
+wankers
+bellend
+bellends
+cock
+cocks
+c#ck
+cocksucker
+cocksuckers
+douche
+douchebag
+pussy
+pussies
+p#ssy
+crap
+craps
+crappy
+bugger
+retard
+retards
+retarded
+fag
+fags
+faggot
+faggots
+nigger
+niggers
+nigga
+niggas
+n#gger
