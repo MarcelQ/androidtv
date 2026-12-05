@@ -26,8 +26,10 @@ void store_set(const char *key, const char *value);
 void store_set(const char *key, const char *value) { (void)key; (void)value; }
 
 #define MAX 256
-typedef struct { Item it; int lv[PG_CATS], want, cert, certweak, certn; char certcc[4], certlab[16]; } T;   /* want: 0 gentle, 1 balanced, 2 strict, 3 never; cert: the age the title's own country gave it, -1 when nothing says; certn: how many countries IMDb lists at all */
+typedef struct { Item it; int lv[PG_CATS], want, cert, certweak, certn; char certcc[4], certlab[16];
+                 int pgv[PG_CATS][4], haspv[PG_CATS]; char *pgt[PG_CATS]; } T;   /* want: 0 gentle, 1 balanced, 2 strict, 3 never; cert: the age the title's own country gave it, -1 when nothing says; certn: how many countries IMDb lists at all; pgv: the four vote counts of the report's own levels (none, mild, moderate, severe) for every category the report names, haspv whether it named it at all, pgt: the sentences the report wrote under that category */
 static T t[MAX]; static int n;
+static char senta[MAX][PG_CATS][820]; static int sentBytes;   /* collect.py keeps at most 1500 bytes of them per title */
 
 /* what-if, and corpus-side only: the certification is not a source the guard reads yet — its client comes later, and
    GUARD_W_CERT is only reserved. What is measured here is the policy the counting run exists to justify: that a title
@@ -71,6 +73,31 @@ static int load(const char *dir) {
       if (cJSON_IsString(lab)) snprintf(x->certlab, sizeof x->certlab, "%s", lab->valuestring);
       if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(v, "n"))) x->certn = (int)cJSON_GetObjectItemCaseSensitive(v, "n")->valueint;
       x->certweak = cJSON_IsNumber(wk) ? (int)wk->valueint : 0; }
+    { int si = (int)(x - t);                      /* what the report is made of: the votes behind each level, and the
+                                                     sentences written under it — both kept, neither weighed by the guard yet */
+      if ((v = cJSON_GetObjectItemCaseSensitive(j, "pgv")) && cJSON_IsArray(v)) {
+        int c = 0;
+        for (const cJSON *cat = v->child; cat && c < PG_CATS; cat = cat->next, c++) {
+          if (cJSON_IsArray(cat) && cat->child) {        /* an empty list means the report says nothing about this category */
+            int l = 0; for (const cJSON *q = cat->child; q && l < 4; q = q->next, l++) x->pgv[c][l] = (int)q->valueint;
+            x->haspv[c] = 1; }
+        }
+      }
+      if ((v = cJSON_GetObjectItemCaseSensitive(j, "pgt")) && cJSON_IsArray(v)) {
+        int c = 0;
+        for (const cJSON *cat = v->child; cat && c < PG_CATS; cat = cat->next, c++) {
+          if (cJSON_IsArray(cat)) {
+            char *dst = senta[si][c]; size_t used = 0;
+            for (const cJSON *s = cat->child; s; s = s->next) {
+              if (!cJSON_IsString(s) || !s->valuestring || !*s->valuestring) continue;
+              size_t room = sizeof senta[si][c] - used;
+              int w = snprintf(dst + used, room, "%s ", s->valuestring);
+              if (w < 0 || (size_t)w >= room) break;
+              used += (size_t)w; }
+            if (used) { sentBytes += (int)used; x->pgt[c] = dst; } }
+        }
+      }
+    }
     cJSON_Delete(j);
   }
   closedir(d); qsort(t, (size_t)n, sizeof t[0], cmp_tt);
@@ -160,6 +187,40 @@ static void pass(const char *what, const char *genres) {
   }
 }
 
+/* the report's own strength, corpus side only: what the counting run needs to know before P4 lets the vote counts set
+   the guard's confidence. For every category a report names, the level it settled on, the count behind it, and the
+   count of its strongest rival (which may be "none": the report's own answer to "was there anything at all"). Then how
+   those fall out under the rule P4 intends — settled at 25 votes or more and twice its rival, thin under 10, sound in
+   between — and how many of the settled ones are titles the labels want left alone, which is the price of trusting a
+   count without looking at what was counted. */
+static void report_strength(void) {
+  int cat = 0, withv = 0, withs = 0;
+  int wb[5] = { 0, 0, 0, 0, 0 };                        /* the count behind the level: under 10, 10..24, 25..99, 100..999, 1000 or more */
+  int cf[4] = { 0, 0, 0, 0 };                           /* thin, sound, settled, and settled on a title the labels call never */
+  for (int i = 0; i < n; i++) {
+    int hv = 0, hs = 0;
+    for (int c = 0; c < PG_CATS; c++) {
+      if (t[i].haspv[c]) hv = 1;
+      if (t[i].pgt[c]) hs = 1;
+      if (!t[i].lv[c] || !t[i].haspv[c]) continue;      /* only the categories the app weighed; the report's own level */
+      int win = t[i].pgv[c][t[i].lv[c]], rival = 0, hi = t[i].lv[c];
+      cat++;
+      for (int l = 0; l < 4; l++) if (l != hi && t[i].pgv[c][l] > rival) rival = t[i].pgv[c][l];
+      wb[win < 10 ? 0 : win < 25 ? 1 : win < 100 ? 2 : win < 1000 ? 3 : 4]++;
+      int k = win < 10 ? 0 : (win >= 25 && win >= 2 * rival) ? 2 : 1;
+      cf[k]++;
+      if (k == 2 && t[i].want == 3) cf[3]++; }
+    if (hv) withv++;
+    if (hs) withs++; }
+  printf("what a report is made of: %d titles carry the vote counts and %d carry sentences of their own (%d bytes of "
+         "them, the most the app will keep per title); %d weighed categories\n", withv, withs, sentBytes, cat);
+  printf("             the votes behind the level a report settled on: under 10: %d, 10-24: %d, 25-99: %d, 100-999: %d, "
+         "1000 or more: %d\n", wb[0], wb[1], wb[2], wb[3], wb[4]);
+  printf("             as P4 would read them (25 votes or more and twice its rival is settled, under 10 is thin): "
+         "thin %d, sound %d, settled %d — of the settled ones %d belong to titles the labels want left alone\n",
+    cf[0], cf[1], cf[2], cf[3]);
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : getenv("SB_CORPUS");
   if (!dir) { printf("corpus: no directory given (SB_CORPUS or one argument)\n"); return 1; }
@@ -178,6 +239,7 @@ int main(int argc, char **argv) {
   }
   printf("certifications stored for %d of them (an age this table can read), %d of them a home-video or self-"
          "applied entry rather than the board's; countries used: %s\n", cc_ok, cc_weak, ccs);
+  report_strength();
   if (getenv("SB_CORPUS_LIST")) {
     printf("   the titles with no report, and what the certificates say about them:\n");
     for (int i = 0; i < n; i++) if (!has_report(&t[i]))

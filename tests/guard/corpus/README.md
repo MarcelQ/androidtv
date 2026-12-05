@@ -16,6 +16,8 @@ in the commit that added this file (`git log --oneline -- tests/guard/corpus`).
 | `name`, `genres`, `desc` | the card a person would have seen, as Cinemeta gives it — the summary is what the word packs are read over |
 | `lv` | the report's five category levels in the guard's order (sexuality, violence, profanity, drugs, frightening), 0 none, 1 mild, 2 moderate, 3 severe — the same numbers the app weighed |
 | `cert` | IMDb's own age rating for this title, read down to one estimate: `cc` the country it was taken from (the device's, then the English-speaking ones, then its neighbours), `lab` the label as written ("R", "16", "Tous publics"), `age` that label as an age, `weak` when the entry is a home-video, streaming or self-applied rating rather than the board's, `n` how many countries IMDb lists, `max` the highest age any of them wrote, `min` the lowest, and `alts` what the US and the UK said when neither of them is the estimate. Absent, or `age` -1, when no country's label could be read. |
+| `pgv` | the report's own vote counts, five lists of four in the report's own order (`none, mild, moderate, severe`) — an empty list for a category the answer does not name. The level in `lv` is the plurality of one of these lists. |
+| `pgt` | up to four of the guide's own sentences per category, cut inside 200 characters and 1500 bytes per title — the only description of *what is in a title* this source gives in words |
 | `guard` | **the label**: the least strictness at which this title's art should be kept back. 0 gentle, 1 balanced, 2 strict, 3 never |
 | `why` | one line saying what the label rests on |
 
@@ -96,6 +98,35 @@ labels IMDb uses that TMDB never showed that program ("Tous publics", Australia'
 that it did. A country that wrote several entries — "most episodes 16", "some episodes 18", an edited print, an older
 reading — is read at its **highest** age, and an entry marked self-applied, streaming, home-video, cut or edited is kept
 but marked `weak`: a suggestion rather than what the board decided.
+
+## What a report is made of: the votes and the sentences
+
+Alongside the levels, the corpus keeps the two things a report is built from, because a level on its own says nothing about
+how much it can be trusted, and because the guide's own sentences are the only place this source describes *what* is in a
+title. `pgv` is the four vote counts behind each category, in the report's own order (`none, mild, moderate, severe`), an
+empty list for a category the answer does not name at all. `pgt` is up to four of the guide's own sentences per category,
+each cut at a word boundary inside 200 characters, and at most 1500 bytes of them for a title — the same ceiling the app
+will keep, so what is measured here is what the guard will read.
+
+Of the 107 titles, 98 carry counts and 95 carry sentences: 70 767 bytes of them in all, 744 bytes on average, the largest
+1 396 — so the 1500-byte ceiling is not a guess, it is what the source actually writes. Reading the counts back to a level
+by the app's own plurality rule gives the stored report for every one of the 107: **the mirror moved nobody's report since
+the corpus was made**, which is what lets the counting run be compared from commit to commit.
+
+Over the 336 categories the app weighed, the votes behind the level it settled on are: under 10 for 51 of them, 10-24 for
+42, 25-99 for 83, 100-999 for 153, and 1000 or more for 7. That is the shape the guard's confidence has to be cut on: a
+report with three votes behind it is not the same kind of statement as one with nine hundred. If confidence is read as
+"settled" at 25 votes or more and twice the strongest rival — counting `none` as a rival — and "thin" under 10, the 336
+fall out as 51 thin, 122 sound, 163 settled. And 29 of those 163 settled categories belong to titles the labels call
+`never`: a crowd agreeing loudly is not the same as a crowd agreeing about the right thing, which is why counts may set how
+much weight a report carries and never what the picture rule is.
+
+Four of the 14 titles the app calls "no report at all" do have voting: The Grinch (612 votes), A Dog's Perfect Christmas
+(59) and The Magic Faraway Tree (27) name every category and are voted **`none` in all of them**, and two more name every
+category with nobody having voted. An answer that was voted empty is not the same as an answer that was never written: it is
+IMDb's own voters saying there is nothing to see. That distinction matters exactly where the certification floor wants to
+act — three of the six no-report titles that a balanced floor would hide are of this kind — and the counting run prints it
+so the rule for unknown titles can be argued with numbers rather than with the emptiness of a page.
 
 ## The advisory API, and its limits
 

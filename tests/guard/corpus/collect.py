@@ -76,25 +76,56 @@ def cine(tt):
     if not m: return {}
     return {"name": m.get("name", ""), "genres": ",".join(m.get("genres") or []), "desc": (m.get("description") or "")[:300]}
 
+IDX = {"SEXUAL_CONTENT": 0, "VIOLENCE": 1, "PROFANITY": 2, "ALCOHOL_DRUGS": 3, "FRIGHTENING_INTENSE_SCENES": 4}
+LV = {"none": 0, "mild": 1, "moderate": 2, "severe": 3}
+# the guide's own sentences, kept as the guard will read them: a few per category, a few hundred bytes per title.
+# IMDb writes them as short notes; cutting them any shorter loses the point of reading them at all
+SENT_MAX, SENT_LEN, SENT_ALL = 4, 200, 1500
+
+def pg_parse(o):
+    """one parentsGuide answer, read the way core/parental.c reads it and one step further: the level most voted for
+       per category (unless "none" has as many votes), the four vote counts of every category it names, and the
+       sentences the guide itself wrote under each category. The levels are what the app weighed; the counts and the
+       sentences are what it does not read yet, and are kept so the weighing can be argued about rather than guessed"""
+    if o is None: return None
+    lv = [0] * CATS
+    votes = [[] for _ in range(CATS)]
+    sents = [[] for _ in range(CATS)]
+    tot = 0
+    for c in o.get("parentsGuide") or []:
+        i = IDX.get(c.get("category"))
+        if i is None: continue
+        if not votes[i]: votes[i] = [0] * 4                                # (a category the answer does not name stays []: no votes at all is not the same as four zeroes)
+        none, best = 0, None
+        for b in c.get("severityBreakdowns") or []:
+            v, l = int(b.get("voteCount") or 0), LV.get(b.get("severityLevel"), 0)
+            votes[i][l] = v
+            if l == 0: none = v
+            elif best is None or v > best[1]: best = (l, v)
+        if best and best[1] > none: lv[i] = best[0]
+        for rv in c.get("reviews") or []:
+            t = " ".join((rv.get("text") or "").split())
+            if not t: continue
+            if len(t) > SENT_LEN:
+                cut = t[:SENT_LEN]
+                sp = cut.rfind(" ")
+                if sp > 40: cut = cut[:sp]
+                t = cut + "..."
+            if tot + len(t) > SENT_ALL: break
+            if len(sents[i]) < SENT_MAX:
+                sents[i].append(t); tot += len(t) + 1
+    return lv, votes, sents
+
+def api_pg(tt):
+    """the whole answer for a title, or None when the request never answered (which is not an empty answer)"""
+    return pg_parse(get(REPORT_URL % tt))
+
 def api_report(tt):
     """the report for a catalog card, weighed as core/parental.c weighs it: the level most voted for, unless
        "none" has as many votes; the API is an unofficial mirror of IMDb's Parents Guide and says so in README.
        None when the request never answered, which is not the same thing as an empty answer"""
-    o = get(REPORT_URL % tt)
-    if o is None: return None
-    idx = {"SEXUAL_CONTENT": 0, "VIOLENCE": 1, "PROFANITY": 2, "ALCOHOL_DRUGS": 3, "FRIGHTENING_INTENSE_SCENES": 4}
-    LV = {"none": 0, "mild": 1, "moderate": 2, "severe": 3}
-    lv = [0] * CATS
-    for c in o.get("parentsGuide") or []:
-        i = idx.get(c.get("category"))
-        if i is None: continue
-        none, best = 0, None
-        for b in c.get("severityBreakdowns") or []:
-            v, l = int(b.get("voteCount") or 0), LV.get(b.get("severityLevel"), 0)
-            if l == 0: none = v
-            elif best is None or v > best[1]: best = (l, v)
-        if best and best[1] > none: lv[i] = best[0]
-    return lv
+    p = api_pg(tt)
+    return p[0] if p else None
 
 # ---- certifications: the same label-to-age reading core/rating.c uses, copied here so the corpus and the app cannot
 # drift apart in silence (when rating.c's table changes, this one changes with it — the corpus's cert numbers are the
@@ -221,6 +252,34 @@ def certs_for(out, tts, cc, adb=None, device=None):
           "read, %d the API would not answer for" % (cc, got, unk, miss))
     return got, unk, miss
 
+def pg_for(out, tts):
+    """the vote counts and the guide's own sentences for each title, asked one at a time; the report and the label already
+       in the file are left exactly as they are. A title whose answer now reads a different level than the file says is
+       counted and left alone: the corpus keeps the report its label was made from, and the drift is the number this
+       prints, not something to be quietly rewritten."""
+    got = votes = sents = drift = miss = 0
+    for i, tt in enumerate(tts):
+        p = os.path.join(out, tt + ".json")
+        if not os.path.isfile(p): continue
+        with open(p, encoding="utf-8") as f: rec = json.load(f)
+        if rec.get("pgv") and rec.get("pgt"): got += 1; continue                     # already there: this run does not re-ask
+        a = api_pg(tt)
+        if a is None: time.sleep(1.5); a = api_pg(tt)                                # a lost request is not an empty answer
+        if a is None:
+            miss += 1; print("  the report request did not answer for", tt); continue
+        lv, votes5, sents5 = a
+        rec["pgv"], rec["pgt"] = votes5, sents5
+        if rec.get("lv") and lv and any(lv) and lv != list(rec["lv"]): drift += 1
+        if any(votes5): votes += 1
+        if any(sents5): sents += 1
+        write(out, rec)
+        got += 1
+        if i < len(tts) - 1: time.sleep(0.3)
+    print("report details for %d titles: %d with vote counts, %d with sentences of their own, %d the API would not "
+          "answer for%s" % (got, votes, sents, miss, "" if not drift else ", and %d whose counts now weigh a different "
+          "level than the report in the file (the file's own report stands, that is what its label was made from)" % drift))
+    return got, votes, sents, drift, miss
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--adb", default=r"C:\Users\Marcel\AppData\Local\Android\Sdk\platform-tools\adb.exe")
@@ -228,8 +287,15 @@ def main():
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--cc", default=None, help="the country to read the certification for (default: the device's)")
     ap.add_argument("--certs-only", action="store_true", help="only add the cert field to the files as they stand")
+    ap.add_argument("--pg-only", action="store_true", help="only add the report's vote counts and sentences to the files as they stand")
     a = ap.parse_args()
     if not os.path.isdir(a.out): os.makedirs(a.out)
+
+    if a.pg_only:
+        tts = sorted(f[:-5] for f in os.listdir(a.out) if re.match(r"^tt\d{6,}\.json$", f))
+        print("adding what the report is made of to %d titles as they stand (no card, no certification is re-asked)" % len(tts))
+        pg_for(a.out, tts)
+        return 0
 
     if a.certs_only:
         tts = sorted(f[:-5] for f in os.listdir(a.out) if re.match(r"^tt\d{6,}\.json$", f))
@@ -263,12 +329,13 @@ def main():
           (len(uniq), sum(1 for _, (lv, s) in uniq.items() if s == "cache"), sum(1 for _, (lv, s) in uniq.items() if s == "catalog")))
 
     todo = [tt for tt, (lv, s) in uniq.items() if lv is None]
-    rep = {}
+    rep, det = {}, {}
     for tt in todo:                                     # one at a time with a pause: the mirror has no rate limit of its own
-        r = api_report(tt)
-        if r is None: time.sleep(1.5); r = api_report(tt)   # a lost request is not an empty answer
-        rep[tt] = r if r is not None else []
-        if r is None: print("  the API did not answer for", tt)
+        p = api_pg(tt)
+        if p is None: time.sleep(1.5); p = api_pg(tt)      # a lost request is not an empty answer
+        rep[tt] = p[0] if p is not None else []
+        if p is not None: det[tt] = (p[1], p[2])
+        if p is None: print("  the API did not answer for", tt)
         time.sleep(0.3)
     with ThreadPoolExecutor(max_workers=5) as ex: meta = dict(zip(uniq, list(ex.map(cine, list(uniq)))))
 
@@ -288,12 +355,14 @@ def main():
         lb, why = OVERRIDE.get(tt) or label(lv)
         rec = {"tt": tt, "src": src, "name": m.get("name", ""), "genres": m.get("genres", ""),
                "desc": m.get("desc", ""), "lv": lv, "guard": lb, "why": why}
+        if tt in det: rec["pgv"], rec["pgt"] = det[tt]        # (asked in this run already: written with the record)
         rows.append(rec)
         write(a.out, rec)                                            # written first, so a failed run keeps its data
     for f in os.listdir(a.out):                                     # only now are the titles that fell away removed
         if re.match(r"^tt\d{6,}\.json$", f) and f[:-5] not in uniq: os.remove(os.path.join(a.out, f))
     cc = (a.cc or device_cc(a.adb, a.device)).upper()
     certs_for(a.out, sorted(uniq), cc)
+    pg_for(a.out, sorted(uniq))     # (the titles asked in this run already keep their details; this asks the rest)
     by = {}
     for f in sorted(os.listdir(a.out)):
         if not re.match(r"^tt\d{6,}\.json$", f): continue
@@ -303,4 +372,5 @@ def main():
     print("written:", len(rows), "into", a.out)
     return 0
 
-sys.exit(main())
+if __name__ == "__main__":                                       # (importable, so the parsing can be tried on its own)
+    sys.exit(main())
