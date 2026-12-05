@@ -760,18 +760,20 @@ static void auto_sub_(void) {
   if (*pk && !P.extLoading && !P.adxLoading && *want_sub() && !lang_match(w, want_sub())) { /* this show's language not in this episode, every list in: the settings' */
     fprintf(stderr, "[subs] no %s for this show here: the settings' %s\n", w, want_sub()); pk = ""; pn = ""; w = want_sub(); goto again; }
 }
-/* ---- the words shield (core/profmask.c): rude words found in the subtitle lines the app reads anyway. The sound
-   goes quiet through their time windows (the hush), and mode "words" dots them over in the lines drawn here. It
-   works even with no subtitles on screen: with none chosen, the shield loads a readable track of its own — a text
-   track of the file it reads, or one of the lists' files — and finds its words in silence, nothing shown (the info
-   chip says it is reading quietly). Only what this app can read: its own plain and SubStation lines, and a file's
-   text track it reads; never the tracks the TV draws itself or picture subtitles (their words never pass through
-   here). The words ride the subtitles' time domain, so Auto-sync and the Delay setting are followed as they are. ---- */
+/* ---- the profanity blocker (core/profmask.c): rude words found in the subtitle lines the app reads anyway. The
+   sound goes quiet through their time windows (the hush, "Block Audio"), and "Block Subtitles" dots them over in
+   the lines drawn here. Each hush sits where the word sits in its line — the line's time split by the word's byte
+   place — so a two-letter word hushes two letters' while, not the whole subtitle; the Block length setting sizes
+   it around the word. It works even with no subtitles on screen: with none chosen, the blocker loads a readable
+   track of its own — a text track of the file it reads, or one of the lists' files — and finds its words in
+   silence, nothing shown (the info chip says it is reading quietly). Only what this app can read: its own plain
+   and SubStation lines, and a file's text track it reads; never the tracks the TV draws itself or picture
+   subtitles (their words never pass through here). The words ride the subtitles' time domain, so Auto-sync and
+   the Delay setting are followed as they are. The tray's Style/Delay tab and Settings ▸ Audio and subtitles carry
+   the switches; one store key for both. ---- */
 static int pm_mode(void) { const char *v = store_get("wordShield", "off"); return !strcmp(v, "sound") ? 1 : !strcmp(v, "words") ? 2 : 0; }
 static struct { PmTable *tbl; double w[900][2]; int n, full, muted, off, give, cueAt; double giveAt, tryAt; unsigned tok, gen; double scanTo; } PM;
-#define PM_LEAD 0.18   /* the half-vowel before a word starts */
-#define PM_TAIL 0.30   /* and after it ends */
-#define PM_CAP 6.0     /* one line is hushed through at most: a whole page of rude words stops being a hush */
+#define PM_CAP 6.0     /* one word is hushed through at most: should a whole line be one rude word, it stops being a hush */
 static void pm_reset(void) { memset(&PM, 0, sizeof PM); pmQuiet = 0; } /* (a film's own state: the counters rest with it) */
 static void pm_stop_reading(void) { PM.give = 3; }                     /* (the title has nothing readable for the shield: its looks are used up) */
 static void pm_sub_quiet(int on) { if (on && strncmp(P.curSub, "off", 3)) return; pmQuiet = on; } /* (set_emb_sub and set_ext_sub: the shield's own choice arrives silently) */
@@ -781,17 +783,29 @@ static void pm_lang_set(const char *lang) { /* the lines' language: its list, or
 static int pm_wired(void) { return strncmp(P.curSub, "off", 3) && !live_title() && !P.isTrailer && (SL.mkv ? !SL.tv : 1); } /* (a channel: its stream runs past the app at its own pace, never; the TV holds a track it draws itself: its words never come here) */
 static int pm_words_shown(void) { return pm_mode() == 2 && pm_wired() && PM.tbl; } /* (the drawn lines get dotted) */
 static int pm_want_plain(void) { return pm_words_shown(); } /* styled SubStation keeps its own layout: this app's dots only reach its plain lines */
+static void pm_line_wins(double cs, double ce, const char *txt) { /* this line's rude words, each hushed where it sits: the line's time split by the word's byte place in its text (speech keeps the text's order), then sized by the Block length setting: lead and tail around the word's own span, a floor so a one-letter censor still gets a whole hush, a scale so "Long" also holds the word itself longer */
+  if (ce <= cs || !PM.tbl) return;
+  int bs[12], be[12]; int nw = profmask_words(PM.tbl, txt, bs, be, 12); if (!nw) return;
+  const char *v = store_get("wordShieldLen", "normal");
+  double lead = !strcmp(v, "short") ? .10 : !strcmp(v, "long") ? .30 : .18;
+  double tail = !strcmp(v, "short") ? .15 : !strcmp(v, "long") ? .50 : .30;   /* the swallowed end consonant needs the wider after */
+  double scale = !strcmp(v, "short") ? .8 : !strcmp(v, "long") ? 1.35 : 1.0;
+  double minLen = !strcmp(v, "short") ? .4 : !strcmp(v, "long") ? .8 : .55;
+  double tot = (double)strlen(txt); if (tot < 1) tot = 1; double dur = ce - cs;
+  for (int i = 0; i < nw; i++) {
+    double ws = cs + dur * bs[i] / tot, we = cs + dur * be[i] / tot, mid = (ws + we) / 2, half = (we - ws) / 2 * scale;
+    double s0 = mid - half - lead, e0 = mid + half + tail;
+    if (e0 - s0 < minLen) { s0 = mid - minLen / 2; e0 = mid + minLen / 2; }
+    PM.n = profmask_add(PM.w, PM.n, s0, e0, PM_CAP, (int)(sizeof PM.w / sizeof PM.w[0]), &PM.full); } }
 static double pm_gather(int n, double lo, double hi, int depth) { /* the file's lines read so far between lo and hi: their rude words' windows; the far end of what it saw (the scan goes no further: the reader may not have got there yet) */
   if (lo >= hi) return hi;
   static MkvLine ls[48]; static char b[8192]; int k = mkv_lines_in(mkv, n, lo, hi, ls, 48, b, sizeof b);
   if (k > 48 && depth < 4) return fmax(pm_gather(n, lo, (lo + hi) / 2, depth + 1), pm_gather(n, (lo + hi) / 2, hi, depth + 1)); /* more than the buffer: the span halves, nothing is let go */
   double to = lo;
-  for (int i = 0; i < k; i++) { if (ls[i].e > to) to = ls[i].e;
-    if (profmask_line(PM.tbl, ls[i].t)) PM.n = profmask_add(PM.w, PM.n, ls[i].s - PM_LEAD, ls[i].e + PM_TAIL, PM_CAP, (int)(sizeof PM.w / sizeof PM.w[0]), &PM.full); }
+  for (int i = 0; i < k; i++) { if (ls[i].e > to) to = ls[i].e; pm_line_wins(ls[i].s, ls[i].e, ls[i].t); }
   return to; }
 static void pm_scan_ext(double lim) { /* the downloaded lines, in order: their windows up to lim, resuming where the last look left off */
-  while (PM.cueAt < P.ncues && P.cues[PM.cueAt].s < lim) { const Cue *c = &P.cues[PM.cueAt++];
-    if (profmask_line(PM.tbl, c->t)) PM.n = profmask_add(PM.w, PM.n, c->s - PM_LEAD, c->e + PM_TAIL, PM_CAP, (int)(sizeof PM.w / sizeof PM.w[0]), &PM.full); } }
+  while (PM.cueAt < P.ncues && P.cues[PM.cueAt].s < lim) { const Cue *c = &P.cues[PM.cueAt++]; pm_line_wins(c->s, c->e, c->t); } }
 static void pm_evict(double t) { /* the hush window table is full: let go of the windows well behind the playhead, so the rest of the film keeps its protection */
   if (!PM.full) return; int k = 0; while (k < PM.n && PM.w[k][1] < t - 5) k++; if (!k) return;
   memmove(PM.w, PM.w + k, (size_t)(PM.n - k) * sizeof PM.w[0]); PM.n -= k; PM.full = 0; }
@@ -1900,6 +1914,10 @@ static void tray_data(void) {
     { int sc = P.isTrailer ? 0 : player_sub_scope(); /* what the subtitles shown can't take: greyed, one line why (styled lines keep their colours and boxes; pictures, or lines the TV draws, take nothing) */
       if (sc) { for (int i = 0; i < cs->n; i++) { TItem *y = &cs->items[i]; if (y->tool && strcmp(y->u, "studio") && (strcmp(y->u, "assstyle") || sc == 2) && (sc == 2 || !strcmp(y->u, "color") || !strcmp(y->u, "bg") || !strcmp(y->u, "font") || !strcmp(y->u, "fontar"))) y->grey = 1; }
         x = col_add(cs, 0); snprintf(x->lb, 200, "%s", sc == 2 ? (sub_pictures() ? T("These subtitles are pictures: their look can\xe2\x80\x99t be changed.") : T("The TV draws these subtitles: their look can\xe2\x80\x99t be changed.")) : T("Styled subtitles keep their own fonts, colours and background.")); } }
+    if (!P.isTrailer) { /* the profanity blocker, at hand with the subtitles: one press the next mode, and the length of its hush around each word */
+      int shm = pm_mode(); const char *slen = store_get("wordShieldLen", "normal");
+      x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Profanity blocker")); snprintf(x->vl, 48, "%s", !shm ? T("Off") : shm == 1 ? T("Block Audio") : T("Block Subtitles")); snprintf(x->u, 1024, "shld");
+      x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Block length")); snprintf(x->sub, 120, "%s", T("Around each rude word")); snprintf(x->vl, 48, "%s", !strcmp(slen, "short") ? T("Short") : !strcmp(slen, "long") ? T("Long") : T("Normal")); snprintf(x->u, 1024, "shldlen"); }
     if (!P.isTrailer && !strncmp(P.curSub, "ext:", 4)) { x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Auto-sync")); snprintf(x->sub, 120, "%s", SY.st); snprintf(x->u, 1024, "sync"); } /* a downloaded subtitle: lined up with the file's own */
     x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Adjust")); snprintf(x->sub, 120, "%s", T("While you watch")); snprintf(x->u, 1024, "dlyopen"); /* the small card at the top: the film stays in view */
     x = col_add(cd, 4); x->tool = 1; x->d = 0; snprintf(x->lb, 200, "%s", T("Reset")); snprintf(x->u, 1024, "dly"); }
@@ -2001,6 +2019,8 @@ static void choose(TItem *it) {
   if (!it || it->grey) return; /* (greyed: these subtitles can't take it; the line under says why) */
   if (it->k == 4 && P.tray.kind == 4) {
     if (!strncmp(it->u, "lang:", 5)) { snprintf(P.subLang, sizeof P.subLang, "%s", it->u + 5); render_tray(0); if (P.tray.ncols > 1) { int r = first_on(P.tray.cols[1].items, P.tray.cols[1].n); if (r >= 0) { P.tray.c = 1; P.tray.r[1] = r; } } } /* its subtitles: the focus goes over */
+    else if (it->tool && !strcmp(it->u, "shld")) { int m = pm_mode(); const char *nx = !m ? "sound" : m == 1 ? "words" : "off"; store_set("wordShield", nx); sound_play(SND_TOGGLE); fprintf(stderr, "[shield] the tray: %s\n", nx); refresh_tray(4); } /* (off → Block Audio → Block Subtitles → off: pm_tick takes it on the next frame, quiet reading and the hush included) */
+    else if (it->tool && !strcmp(it->u, "shldlen")) { const char *v = store_get("wordShieldLen", "normal"); const char *nx = !strcmp(v, "short") ? "normal" : !strcmp(v, "normal") ? "long" : "short"; store_set("wordShieldLen", nx); sound_play(SND_TOGGLE); fprintf(stderr, "[shield] the hush length: %s\n", nx); refresh_tray(4); } /* (new windows from here on: the scan reads ahead of the playhead, so the change bites within the minute) */
     else if (it->tool && !strcmp(it->u, "assstyle")) { int on = strcmp(store_get("subsAssStyle", "styled"), "plain") != 0; store_set("subsAssStyle", on ? "plain" : "styled"); sound_play(SND_TOGGLE); fprintf(stderr, "[subs] styled %s (the tray)\n", on ? "off" : "on"); refresh_tray(4); } /* (ass_sync takes it on the next frame: styled tried again, the lines kept as read) */
     else if (!strcmp(it->u, "off")) { subs_off(); show_pref_sub(); } else if (!strncmp(it->u, "emb:", 4)) { set_emb_sub(it->i); show_pref_sub(); } else if (it->tool && !strcmp(it->u, "studio")) { pstudio_open_film(); return; } else if (it->tool) { if (strcmp(it->u, "sync")) { TM.vkC = P.tray.c; snprintf(TM.vkU, sizeof TM.vkU, "%s", it->u); mo_set(&TM.vkA, 0); mo_to(&TM.vkA, 1, .2f, C_OUT, 0); } if (!strcmp(it->u, "sync")) sync_run(); else if (!strcmp(it->u, "dlyopen")) { dly_open(); return; } else if (!strcmp(it->u, "pos")) { pos_open(); return; } else if (!strcmp(it->u, "size") || !strcmp(it->u, "color") || !strcmp(it->u, "bg") || !strcmp(it->u, "bright") || !strcmp(it->u, "font") || !strcmp(it->u, "fontar")) { style_open(!strcmp(it->u, "size") ? 1 : !strcmp(it->u, "color") ? 2 : !strcmp(it->u, "bright") ? 4 : !strcmp(it->u, "font") ? 5 : !strcmp(it->u, "fontar") ? 6 : 3); return; } else if (!strcmp(it->u, "dly")) { P.subDelay = it->d ? (double)((int)((P.subDelay + it->d) * 10 + (P.subDelay + it->d >= 0 ? 0.5 : -0.5))) / 10 : 0; if (!it->d) sync_undo(); render_tray(0); } else adjust(it->u); }
     else if (it->ls) { const SubEntry *l = it->ls == 1 ? P.ext : P.adx; int n = it->ls == 1 ? P.nExt : P.nAdx, k = it->i; /* the row's entry (found again by its file if the list moved) */
@@ -2680,9 +2700,9 @@ static void info_update(void) {
   if (!strncmp(P.curSub, "emb:", 4)) { int nn = atoi(P.curSub + 4); for (int i = 0; i < P.nEmb; i++) if (P.emb[i].idx == nn) { char lb[120]; emb_label(i, lb, sizeof lb); snprintf(sub, sizeof sub, "%s · %s", lb, T("In the file")); } }
   else if (!strncmp(P.curSub, "ext:", 4)) { int i = sub_row(1, P.ext, P.nExt); if (i >= 0) { const char *ln = lang_name(P.ext[i].lang); snprintf(sub, sizeof sub, "%s · %s", *ln ? ln : T(P.ext[i].name), T("External")); }
     if ((i = sub_row(2, P.adx, P.nAdx)) >= 0) { const char *ln = lang_name(P.adx[i].lang); snprintf(sub, sizeof sub, "%s · %s", *ln ? ln : T(P.adx[i].name), P.adx[i].addon); } }
-  const char *shld = ""; int shm = pm_mode(); /* (the words shield: it is on, and whether it reads its lines quietly or in the open) */
-  if (shm && strcmp(P.curSub, "off") && !live_title()) shld = shm == 2 ? T("Words shield on") : T("Words shield · sound");
-  else if (shm && !live_title() && pmQuiet) shld = T("Words shield · reading quietly");
+  const char *shld = ""; int shm = pm_mode(); /* (the profanity blocker: it is on, and whether it reads its lines quietly or in the open) */
+  if (shm && strcmp(P.curSub, "off") && !live_title()) shld = shm == 2 ? T("Profanity blocker on") : T("Profanity blocker · audio");
+  else if (shm && !live_title() && pmQuiet) shld = T("Profanity blocker · reading quietly");
   struct { const char *t, *icon; int bold, sep; } nw[8]; int n = 0;
   if (P.res && *P.res) { nw[n].t = P.res; nw[n].icon = NULL; nw[n].bold = 1; nw[n++].sep = 0; }
   if (fmt[0]) { nw[n].t = fmt; nw[n].icon = NULL; nw[n].bold = 0; nw[n++].sep = 0; }
