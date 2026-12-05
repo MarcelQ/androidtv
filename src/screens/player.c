@@ -762,7 +762,7 @@ static void auto_sub_(void) {
 }
 /* ---- the profanity blocker (core/profmask.c): rude words found in the subtitle lines the app reads anyway. Three
    settings: "Block Audio" — the sound goes quiet through the words' time windows (the hush); "Block Subtitles" —
-   the words get dotted over in the lines drawn here; "Block Both" — the two together. Each hush sits where the
+   the words get dotted over in the lines drawn here; "Audio & Subtitles" — the two together. Each hush sits where the
    word sits in its line — the line's time split by the word's byte place — so a two-letter word hushes two
    letters' while, not the whole subtitle; the Block span setting switches that for the whole subtitle line going
    quiet instead, and the Block length setting sizes either around the word or the line. Only the audio half needs
@@ -770,8 +770,9 @@ static void auto_sub_(void) {
    reads, or one of the lists' files — and finds its words in silence, nothing shown (the info chip says it is
    reading quietly). Only what this app can read: its own plain and SubStation lines, and a file's text track it
    reads; never the tracks the TV draws itself or picture subtitles (their words never pass through here). The
-   words ride the subtitles' time domain, so Auto-sync and the Delay setting are followed as they are. The tray's
-   Style/Delay tab and Settings ▸ Audio and subtitles carry the switches; one store key for all three. ---- */
+   words ride the subtitles' time domain, so Auto-sync and the Delay setting are followed as they are. Its own button
+   in the controls row (beside the audio), the subtitles tray's Style/Delay tab and Settings ▸ Audio and subtitles all
+   carry the switches; one store key for all three. ---- */
 static int pm_mode(void) { const char *v = store_get("wordShield", "off"); return !strcmp(v, "sound") ? 1 : !strcmp(v, "words") ? 2 : !strcmp(v, "both") ? 3 : 0; }
 static int pm_mutes(void) { int m = pm_mode(); return m == 1 || m == 3; } /* the sound half: Block Audio, or Block Both */
 static int pm_dots(void) { int m = pm_mode(); return m == 2 || m == 3; }  /* the words half: Block Subtitles, or Block Both */
@@ -1431,6 +1432,7 @@ static void build_btns(void) {
   if (P.isTrailer) { if (trSubsN) B("cc", "p_subs", T("Subtitles"), 0); } /* a trailer's captions: one press on, one off */
   else if (!live_title()) B("subs", "p_subs", T("Subtitles"), 0); /* (a live channel: none to choose) */
   if (!P.isTrailer) B("aud", "p_aud", T("Audio"), 0);
+  if (!P.isTrailer && !live_title()) B("shld", "p_shld", T("Profanity blocker"), 0); /* right beside the audio: its own small tray of switches */
   if (!P.isTrailer && !live_title()) B("spd", "", T("Speed"), 0); /* (its face: the speed, as a number) */
   const char *am = !strcmp(P.aspect, "fill") ? "Fill the screen" : !strcmp(P.aspect, "zoom") ? "Zoom" : "Original"; B("asp", "p_asp", T(am), 0);
   #undef B
@@ -1924,7 +1926,7 @@ static void tray_data(void) {
         x = col_add(cs, 0); snprintf(x->lb, 200, "%s", sc == 2 ? (sub_pictures() ? T("These subtitles are pictures: their look can\xe2\x80\x99t be changed.") : T("The TV draws these subtitles: their look can\xe2\x80\x99t be changed.")) : T("Styled subtitles keep their own fonts, colours and background.")); } }
     if (!P.isTrailer) { /* the profanity blocker, at hand with the subtitles: one press the next setting; what its hush covers (the word, or the whole subtitle line); and how long the hush holds */
       int shm = pm_mode(); const char *slen = store_get("wordShieldLen", "normal"), *scp = store_get("wordShieldScope", "word");
-      x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Profanity blocker")); snprintf(x->vl, 48, "%s", !shm ? T("Off") : shm == 1 ? T("Block Audio") : shm == 2 ? T("Block Subtitles") : T("Block Both")); snprintf(x->u, 1024, "shld");
+      x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Profanity blocker")); snprintf(x->vl, 48, "%s", !shm ? T("Off") : shm == 1 ? T("Block Audio") : shm == 2 ? T("Block Subtitles") : T("Audio & Subtitles")); snprintf(x->u, 1024, "shld");
       x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Block span")); snprintf(x->sub, 120, "%s", T("Word or whole line")); snprintf(x->vl, 48, "%s", !strcmp(scp, "line") ? T("Whole line") : T("Per word")); snprintf(x->u, 1024, "shldscope");
       x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Block length")); snprintf(x->sub, 120, "%s", !strcmp(scp, "line") ? T("Around the whole line") : T("Around each rude word")); snprintf(x->vl, 48, "%s", !strcmp(slen, "short") ? T("Short") : !strcmp(slen, "long") ? T("Long") : T("Normal")); snprintf(x->u, 1024, "shldlen"); }
     if (!P.isTrailer && !strncmp(P.curSub, "ext:", 4)) { x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Auto-sync")); snprintf(x->sub, 120, "%s", SY.st); snprintf(x->u, 1024, "sync"); } /* a downloaded subtitle: lined up with the file's own */
@@ -1973,6 +1975,14 @@ static void tray_data(void) {
   } else if (t.kind == 2 || t.kind == 5) {
     if (t.kind == 2) snprintf(P.tray.title, 300, "%s", T("Sources"));
     srcs_begin(t.kind == 5 ? P.tray.epvid : P.vid); src_tabs(); src_rows();
+  } else if (t.kind == 7) { /* the profanity blocker on its own button: the three switches in one small tray */
+    snprintf(P.tray.title, 300, "%s", T("Profanity blocker")); TCol *c = &P.tray.cols[0]; P.tray.ncols = 1; TItem *x;
+    int shm = pm_mode(); const char *slen = store_get("wordShieldLen", "normal"), *scp = store_get("wordShieldScope", "word");
+    x = col_add(c, 0); snprintf(x->lb, 200, "%s", T("Rude words in the subtitles: the sound goes quiet through them, or they get dotted over, or both."));
+    x = col_add(c, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Block mode")); snprintf(x->vl, 48, "%s", !shm ? T("Off") : shm == 1 ? T("Block Audio") : shm == 2 ? T("Block Subtitles") : T("Audio & Subtitles")); snprintf(x->u, 1024, "shld");
+    x = col_add(c, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Block span")); snprintf(x->sub, 120, "%s", T("Word or whole line")); snprintf(x->vl, 48, "%s", !strcmp(scp, "line") ? T("Whole line") : T("Per word")); snprintf(x->u, 1024, "shldscope");
+    x = col_add(c, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Block length")); snprintf(x->sub, 120, "%s", !strcmp(scp, "line") ? T("Around the whole line") : T("Around each rude word")); snprintf(x->vl, 48, "%s", !strcmp(slen, "short") ? T("Short") : !strcmp(slen, "long") ? T("Long") : T("Normal")); snprintf(x->u, 1024, "shldlen");
+    if (shm && !strcmp(P.curSub, "off") && pm_mutes()) { x = col_add(c, 0); snprintf(x->lb, 200, "%s", T("With no subtitles on screen, the sound half loads a readable track of its own and reads it quietly.")); }
   }
 }
 static void render_tray(int fresh) {
@@ -2006,7 +2016,7 @@ static void open_tray(int kind) {
   /* it starts small at its button and grows (the closing motion is set by the classes, see css()) */
   mo_set(&P.tray.open, 0.12f); mo_set(&P.tray.openA, 0); mo_set(&P.tray.rowX, 0); mo_set(&P.tray.tabsX, 0); for (int i = 0; i < 4; i++) mo_set(&P.tray.colY[i], 0); mo_set(&P.tray.ringA, 0); P.tray.ringW = 0; for (int i = 0; i < 4; i++) mo_set(&P.tray.plA[i], 0);
 }
-static void tray_origin(void) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind; int b = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 6 ? "chn" : ak == 2 ? "src" : ak == 3 ? "aud" : "subs");
+static void tray_origin(void) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind; int b = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 6 ? "chn" : ak == 2 ? "src" : ak == 3 ? "aud" : ak == 7 ? "shld" : "subs");
   P.tray.ox = b >= 0 ? P.btns[b].x0 + P.btns[b].w / 2 : SB_W - 72 - 39; P.tray.oy = SB_H - 54 - 47; } /* its button's centre, measured again on close: the tray may have grown since */
 static void dly_open(void);
 static void pos_open(void);
@@ -2028,9 +2038,9 @@ static void choose(TItem *it) {
   if (!it || it->grey) return; /* (greyed: these subtitles can't take it; the line under says why) */
   if (it->k == 4 && P.tray.kind == 4) {
     if (!strncmp(it->u, "lang:", 5)) { snprintf(P.subLang, sizeof P.subLang, "%s", it->u + 5); render_tray(0); if (P.tray.ncols > 1) { int r = first_on(P.tray.cols[1].items, P.tray.cols[1].n); if (r >= 0) { P.tray.c = 1; P.tray.r[1] = r; } } } /* its subtitles: the focus goes over */
-    else if (it->tool && !strcmp(it->u, "shld")) { int m = pm_mode(); const char *nx = !m ? "sound" : m == 1 ? "words" : m == 2 ? "both" : "off"; store_set("wordShield", nx); sound_play(SND_TOGGLE); fprintf(stderr, "[shield] the tray: %s\n", nx); refresh_tray(4); } /* (off → Block Audio → Block Subtitles → Block Both → off: pm_tick takes it on the next frame, quiet reading and the hush included) */
-    else if (it->tool && !strcmp(it->u, "shldscope")) { const char *v = store_get("wordShieldScope", "word"); const char *nx = strcmp(v, "line") ? "line" : "word"; store_set("wordShieldScope", nx); sound_play(SND_TOGGLE); fprintf(stderr, "[shield] the hush span: %s\n", nx); refresh_tray(4); } /* (the windows ahead of the playhead still sit as before; new ones follow the choice, within the minute the scan runs on) */
-    else if (it->tool && !strcmp(it->u, "shldlen")) { const char *v = store_get("wordShieldLen", "normal"); const char *nx = !strcmp(v, "short") ? "normal" : !strcmp(v, "normal") ? "long" : "short"; store_set("wordShieldLen", nx); sound_play(SND_TOGGLE); fprintf(stderr, "[shield] the hush length: %s\n", nx); refresh_tray(4); } /* (new windows from here on: the scan reads ahead of the playhead, so the change bites within the minute) */
+    else if (it->tool && !strcmp(it->u, "shld")) { int m = pm_mode(); const char *nx = !m ? "sound" : m == 1 ? "words" : m == 2 ? "both" : "off"; store_set("wordShield", nx); sound_play(SND_TOGGLE); fprintf(stderr, "[shield] the tray: %s\n", nx); refresh_tray(P.tray.kind); } /* (off → Block Audio → Block Subtitles → Audio & Subtitles → off, in either tray: pm_tick takes it on the next frame, quiet reading and the hush included) */
+    else if (it->tool && !strcmp(it->u, "shldscope")) { const char *v = store_get("wordShieldScope", "word"); const char *nx = strcmp(v, "line") ? "line" : "word"; store_set("wordShieldScope", nx); sound_play(SND_TOGGLE); fprintf(stderr, "[shield] the hush span: %s\n", nx); refresh_tray(P.tray.kind); } /* (the windows ahead of the playhead still sit as before; new ones follow the choice, within the minute the scan runs on) */
+    else if (it->tool && !strcmp(it->u, "shldlen")) { const char *v = store_get("wordShieldLen", "normal"); const char *nx = !strcmp(v, "short") ? "normal" : !strcmp(v, "normal") ? "long" : "short"; store_set("wordShieldLen", nx); sound_play(SND_TOGGLE); fprintf(stderr, "[shield] the hush length: %s\n", nx); refresh_tray(P.tray.kind); } /* (new windows from here on: the scan reads ahead of the playhead, so the change bites within the minute) */
     else if (it->tool && !strcmp(it->u, "assstyle")) { int on = strcmp(store_get("subsAssStyle", "styled"), "plain") != 0; store_set("subsAssStyle", on ? "plain" : "styled"); sound_play(SND_TOGGLE); fprintf(stderr, "[subs] styled %s (the tray)\n", on ? "off" : "on"); refresh_tray(4); } /* (ass_sync takes it on the next frame: styled tried again, the lines kept as read) */
     else if (!strcmp(it->u, "off")) { subs_off(); show_pref_sub(); } else if (!strncmp(it->u, "emb:", 4)) { set_emb_sub(it->i); show_pref_sub(); } else if (it->tool && !strcmp(it->u, "studio")) { pstudio_open_film(); return; } else if (it->tool) { if (strcmp(it->u, "sync")) { TM.vkC = P.tray.c; snprintf(TM.vkU, sizeof TM.vkU, "%s", it->u); mo_set(&TM.vkA, 0); mo_to(&TM.vkA, 1, .2f, C_OUT, 0); } if (!strcmp(it->u, "sync")) sync_run(); else if (!strcmp(it->u, "dlyopen")) { dly_open(); return; } else if (!strcmp(it->u, "pos")) { pos_open(); return; } else if (!strcmp(it->u, "size") || !strcmp(it->u, "color") || !strcmp(it->u, "bg") || !strcmp(it->u, "bright") || !strcmp(it->u, "font") || !strcmp(it->u, "fontar")) { style_open(!strcmp(it->u, "size") ? 1 : !strcmp(it->u, "color") ? 2 : !strcmp(it->u, "bright") ? 4 : !strcmp(it->u, "font") ? 5 : !strcmp(it->u, "fontar") ? 6 : 3); return; } else if (!strcmp(it->u, "dly")) { P.subDelay = it->d ? (double)((int)((P.subDelay + it->d) * 10 + (P.subDelay + it->d >= 0 ? 0.5 : -0.5))) / 10 : 0; if (!it->d) sync_undo(); render_tray(0); } else adjust(it->u); }
     else if (it->ls) { const SubEntry *l = it->ls == 1 ? P.ext : P.adx; int n = it->ls == 1 ? P.nExt : P.nAdx, k = it->i; /* the row's entry (found again by its file if the list moved) */
@@ -2149,7 +2159,7 @@ static void hub_from_player(void) { close_tray(); P.osd = 0; P.mode = 6; hub_ope
 static void act(const char *id) {
   if (!strcmp(id, "pp")) toggle(); else if (!strcmp(id, "beg")) from_start(); else if (!strcmp(id, "asp")) next_aspect(); else if (!strcmp(id, "spd")) next_speed(); else if (!strcmp(id, "nxt")) next_auto(); else if (!strcmp(id, "cc")) cc_toggle();
   else if (!strcmp(id, "chn")) { hub_from_player(); return; }
-  else open_tray(!strcmp(id, "eps") ? 1 : !strcmp(id, "src") ? 2 : !strcmp(id, "aud") ? 3 : 4);
+  else open_tray(!strcmp(id, "eps") ? 1 : !strcmp(id, "src") ? 2 : !strcmp(id, "aud") ? 3 : !strcmp(id, "shld") ? 7 : 4);
   arm_hide();
 }
 static void back(void) {
@@ -2803,7 +2813,7 @@ static void css(void) {
   else { mo_to(&P.tray.open, .12f, .26f, C_TROUT, 0); mo_to(&P.tray.openA, 0, .2f, C_EASE, .04f); }
 }
 static void foc_update(void) {
-  int fi = P.bIdx; if (P.mode == 2 && P.tray.kind) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind; int b = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 6 ? "chn" : ak == 2 ? "src" : ak == 3 ? "aud" : "subs"); if (b >= 0) fi = b; }
+  int fi = P.bIdx; if (P.mode == 2 && P.tray.kind) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind; int b = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 6 ? "chn" : ak == 2 ? "src" : ak == 3 ? "aud" : ak == 7 ? "shld" : "subs"); if (b >= 0) fi = b; }
   if (fi >= P.nbtn) fi = P.nbtn - 1; if (fi < 0) return;
   /* the focused button opens into a pill with its name: the others slide aside, the pill and the name follow (0.32 s) */
   int show = P.live && ((P.mode == 1 && P.row == 0) || P.mode == 2); float lw = show && P.btns[fi].lb[0] ? P.btns[fi].lw : 0;
@@ -3440,7 +3450,7 @@ static void draw_osd(void) {
     bar_draw(&b); } /* (the bar itself: bar_draw, above) */
   /* the buttons: one accent pill slides under the focused one and its name fades in */
   if (P.btnA.v > 0.001f) { gfx_opacity_push(P.btnA.v); gfx_offset_push(nudge_x(&P.nudge) * (P.mode == 1 && P.row == 0), P.btnY.v);
-    int fi = P.mode == 1 && P.row == 0 ? P.bIdx : -1; if (P.mode == 2 && P.tray.kind) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind; fi = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 6 ? "chn" : ak == 2 ? "src" : ak == 3 ? "aud" : "subs"); }
+    int fi = P.mode == 1 && P.row == 0 ? P.bIdx : -1; if (P.mode == 2 && P.tray.kind) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind; fi = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 6 ? "chn" : ak == 2 ? "src" : ak == 3 ? "aud" : ak == 7 ? "shld" : "subs"); }
     float fa = P.focA.v * fminf(1, kf(P.focFadeAt, .24f, C_EASE, 0));
     { static float sv, lx; lglass_stretch(&sv, &lx, P.focX.v, app_dt()); /* the lit button: accent glass that stretches as it glides and settles round */
       if (fa > 0.001f) { float w0 = P.focW.v, h0 = P.focH.v, sw = w0 * (1 + 0.16f * sv), sh = h0 * (1 - 0.08f * sv), px = P.focX.v + w0 / 2 - sw / 2, py = P.focY.v + h0 / 2 - sh / 2; lglass_accent(px, py, sw, sh, sh / 2, fa);
@@ -3980,7 +3990,7 @@ void player_ptr(int type, float x, float y) {
     return; }
   if (P.mode == 2) {
     if (PG.tray && in_box(x, y, PG.x, PG.y, PG.w, PG.h)) { ptr_tray(x, y, down); return; }
-    if (down) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind, ob = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 6 ? "chn" : ak == 2 ? "src" : ak == 3 ? "aud" : "subs"); close_tray();
+    if (down) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray.kind, ob = btn_index(ak == 1 || ak == 5 ? "eps" : ak == 6 ? "chn" : ak == 2 ? "src" : ak == 3 ? "aud" : ak == 7 ? "shld" : "subs"); close_tray();
       if (onBtns) for (int i = 0; i < P.nbtn; i++) if (i != ob && x >= P.btns[i].x && x <= P.btns[i].x + P.btns[i].w) { P.row = 0; P.bIdx = i; act(P.btns[i].id); break; } }
     return; }
   if (P.prompt.k == 3 && MK.n && y >= MK.y + P.prY.v && y <= MK.y + P.prY.v + MK.h) for (int k = 0; k < 3; k++) if (fabsf(x - MK.cx[k]) <= MK.d / 2 + 4) { if (P.mode == 0) show_osd(1); P.mode = 3; MK.focus = 1; MK.sel = k; if (down) mk_pick(k); return; } /* (the marks, pointed at: focused; a click marks) */

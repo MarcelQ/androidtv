@@ -83,7 +83,7 @@ static const Opt OUTL[] = { { "#000000", "Black" }, { "#ffffff", "White" } };
 static const Opt SPOILO[] = { { "off", "Off" }, { "blur", "Blur pictures" }, { "hide", "Blur pictures and text" } };
 static const Opt BGS[] = { { "0", "None" }, { "1", "Solid" }, { ".6", "Transparent" } };
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
-static const Opt SHLD[] = { { "off", "Off" }, { "sound", "Block Audio" }, { "words", "Block Subtitles" }, { "both", "Block Both" } }; /* the profanity blocker: hush rude words, dot them in the subtitles, or both halves together */
+static const Opt SHLD[] = { { "off", "Off" }, { "sound", "Block Audio" }, { "words", "Block Subtitles" }, { "both", "Audio & Subtitles" } }; /* the profanity blocker: hush rude words, dot them in the subtitles, or both halves together */
 static const Opt SS_OPTS[] = { { "0", "Off" }, { "1", "1 min" }, { "2", "2 min" }, { "5", "5 min" }, { "10", "10 min" } };
 static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "graphite", "Graphite" } };
 static const Opt TRP[] = { { "bg", "Behind Home" }, { "card", "In the poster" } };
@@ -304,7 +304,7 @@ static void build(void) {
     set_s(&audS[0], "defaultAudioTrack", "Default audio language", "", AUDO, NLANGOPTS, "orig"); }
   set_s(&audS[3], "dtsMode", "DTS sound", "Auto finds out what this TV plays. Convert if you are not sure. Off leaves it to the TV", DTSM, 3, "auto");
   set_s(&audS[4], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "true");
-  { set_s(&audS[5], "wordShield", "Profanity blocker", "“Block Audio”: the sound goes quiet through rude words in the subtitles. “Block Subtitles”: dots them over there, the sound as it is. “Block Both”: together. Needs subtitles this app can read — with none chosen, the audio half loads them quietly, showing nothing", SHLD, 4, "off"); }
+  { set_s(&audS[5], "wordShield", "Profanity blocker", "“Block Audio”: the sound goes quiet through rude words in the subtitles. “Block Subtitles”: dots them over there, the sound as it is. “Audio & Subtitles”: together. Needs subtitles this app can read — with none chosen, the audio half loads them quietly, showing nothing", SHLD, 4, "off"); }
   { static const Opt SHLEN[] = { { "short", "Short" }, { "normal", "Normal" }, { "long", "Long" } };
     set_s(&audS[6], "wordShieldLen", "Block length", "How long the hush holds: the blocked word's or line's own size, plus a breath before and after", SHLEN, 3, "normal"); }
   { static const Opt SHSCO[] = { { "word", "Per word" }, { "line", "Whole line" } };
