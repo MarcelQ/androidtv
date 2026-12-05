@@ -39,6 +39,18 @@ static void gtext(const char *id, const char *nudity, const char *violence, cons
   gt[PG_FRIGHT] = fright; }
 
 static int ids;
+/* the age rating kept for a title (core/parental.c's certificates): given by hand here, one id at a time. The guard asks
+   for it only when the person asked it to judge titles the guide says nothing about by their age (GuardConf.certfloor). */
+static const char *certId; static int certAge;
+/* the IMDb id inside an id, as core/parental.c's own tt_of takes it: an episode's "tt0944947:3:5" is its show's id */
+static int stt(const char *id, char *out, size_t cap) {
+  const char *p = strstr(id, "tt"); if (!p) return 0; size_t i = 0;
+  while (p[i] && p[i] != ':' && i + 1 < cap) { out[i] = p[i]; i++; } out[i] = 0; return i > 2; }
+int parental_cert_age(const char *id) {
+  char a[20], b[20];
+  if (!certId || !id || !stt(id, a, sizeof a) || !stt(certId, b, sizeof b)) return 0;
+  return !strcmp(a, b) ? certAge : 0; }
+static void certfor(const char *id, int age) { certId = id; certAge = age; }
 static Item mk(const char *name, const char *desc, const char *genres) {
   Item it; memset(&it, 0, sizeof it);
   snprintf(it.id, sizeof it.id, "imdb:tt%04d", ++ids); /* each title its own (the verdict cache keys on the id) */
@@ -128,6 +140,30 @@ int main(void) {
   { Item it = mk("Reported Once", "", NULL); ParGuide mild = pgsevere(PG_VIOLENCE, PG_MILD);
     GuardConf s = cf(2, 0); s.certAge = 18; s.certfloor = 15;
     CHECK(verdict(&it, &mild, &s) == 0); }                            /* and the floor never speaks over a title the report did answer about */
+
+  /* --- P6: the certificate the app already has for the title. The floor reads core/parental.c's kept age rather than
+     anything the caller passes, because a board weighs some forty cards a frame and only the app's own cache knows each
+     title's country and card. Off as shipped; the "Titles the guide says nothing about" row turns it on. --- */
+  { Item it = mkid("imdb:tt6000001", "A Title Nobody Answers", "", NULL); certfor("imdb:tt6000001", 16);
+    GuardConf s = cf(2, 0); s.certfloor = 15; int w = GUARD_W_NONE;
+    CHECK(guard_check(&it, NULL, &s, &w) == 1); CHECK(w == GUARD_W_CERT); }   /* the age its own country wrote, and nothing else: the person asked for that to be enough */
+  { Item it = mkid("imdb:tt6000002", "Another Unknown Title", "", NULL); certfor("imdb:tt6000002", 16);
+    GuardConf s = cf(2, 0);
+    CHECK(verdict(&it, NULL, &s) == 0); }                             /* the row off, as shipped: an unknown title is judged by its card alone */
+  { Item it = mkid("imdb:tt6000003", "Unknown, and Young", "", NULL); certfor("imdb:tt6000003", 7);
+    GuardConf s = cf(2, 2); s.certfloor = 12;
+    CHECK(verdict(&it, NULL, &s) == 0); }                             /* the certificate under the floor says nothing is wrong with it */
+  { Item it = mkid("imdb:tt6000004", "Unknown, Its Card Arrives Later", "", NULL);
+    certfor("imdb:tt6000004", 0);
+    GuardConf s = cf(2, 1); s.certfloor = 13; int w = GUARD_W_NONE;
+    CHECK(guard_check(&it, NULL, &s, &w) == 0);                       /* nothing known of the title yet: the card stands */
+    certfor("imdb:tt6000004", 16);
+    CHECK(guard_check(&it, NULL, &s, &w) == 1); CHECK(w == GUARD_W_CERT); } /* its certificate landed: the verdict is made again rather than kept (core/guard.c stores the age it weighed) */
+  { Item it = mkid("imdb:tt0944947:3:5", "An Episode Nobody Answers", "", NULL);
+    certfor("imdb:tt0944947", 16);
+    GuardConf s = cf(2, 0); s.certfloor = 15;
+    CHECK(verdict(&it, NULL, &s) == 1); }                             /* an episode is judged by its show's cards, as its guide is */
+  CHECK(strcmp(guard_why_name(GUARD_W_CERT), "Its age rating") == 0); /* what such a card's tag says */
 
   /* --- the packs over name and summary: what a word says depends on where it stands and what stands next to it --- */
   { Item it = mk("A Death in the Family", "a quiet village story", NULL); /* one hint, in the title itself */

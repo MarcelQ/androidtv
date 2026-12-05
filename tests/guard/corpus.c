@@ -39,12 +39,20 @@ const char *parental_text(const char *id, int cat) {
   for (int i = 0; i < n; i++) { size_t l = strlen(t[i].it.id); if (l > 2 && !strncmp(id, t[i].it.id, l)) return t[i].pgt[cat]; }
   return ""; }
 
-/* what-if, and corpus-side only: the certification is not a source the guard reads yet — its client comes later, and
-   GUARD_W_CERT is only reserved. What is measured here is the policy the counting run exists to justify: that a title
-   the guard has nothing to say about is kept back when its age rating alone is grown-up enough, at a floor per
-   strictness (a gentle look wants 15 or R, a balanced one 13, a strict one 12). So the run asks, for every card it lets
-   stand today, whether that rule would have kept it back — and says how many of those the labels call never, which is
-   the honest way to see what a floor costs as well as what it catches. */
+/* the age rating kept for a title (in the app, core/parental.c's certificates_get and its cache): here it is the corpus's
+   own stored certification of the title being weighed, which is the same number the app's cache would hold for it. Titles
+   IMDb gives no cards for, or whose label this table cannot read, answer 0: nothing is known about them. */
+int parental_cert_age(const char *id) {
+  if (!id) return 0;
+  for (int i = 0; i < n; i++) { size_t l = strlen(t[i].it.id); if (l > 2 && !strncmp(id, t[i].it.id, l)) return t[i].cert > 0 ? t[i].cert : 0; }
+  return 0; }
+
+/* the floor the guard now has a client for: core/parental.c reads IMDb's certificate cards and core/guard.c weighs them for
+   titles the report says nothing about, when the person turns that row on (the floors are per strictness: a gentle look
+   wants 15, a balanced one 13, a strict one 12 — the same three numbers the app's guard_conf() uses). What the counting run
+   prints is the what-if against the verdicts as they ship, which leave it off: for every card it lets stand today, whether
+   that rule would have kept it back, and how many of those the labels call never. That is the honest way to see what a
+   floor costs as well as what it catches, and it is why the row ships off with these numbers in its help line. */
 static const int CERT_FLOOR[3] = { 15, 13, 12 };
 
 static int cmp_tt(const void *a, const void *b) { return strcmp(((const T *)a)->it.id, ((const T *)b)->it.id); }
@@ -200,20 +208,25 @@ static void p5_measure(void) {
   printf("   %-58s %-8s %7s %7s %7s %7s %7s\n", "", "look", "guarded", "wrong", "missed", "ownlvl", "neverg");
   const char *LN[3] = { "gentle", "balanced", "strict" };
   /* each line is its own rule on top of the one before it, so the cost of each is the difference between two lines */
-  struct { const char *what; int sm, young, floor; } V[] = {
-    { "the strict look as it stood before this change (any reported category guards)", 1, 0, 0 },
-    { "what ships now: one mild claim no longer carries a strict look on its own", 0, 0, 0 },
-    { "a certification of 7 or under makes the report corroborate, never carry", 0, 7, 0 },
-    { "the same with the certification at 12 or under", 0, 12, 0 },
-    { "and a title with no report at all is kept back at the floor (15/13/12)", 0, 7, 1 },
-    { "the floor alone, on the old strict look", 1, 0, 1 } };
+  struct { const char *what; int sm, young, floor, nat; } V[] = {
+    { "the strict look as it stood before this change (any reported category guards)", 1, 0, 0, 0 },
+    { "what ships now: one mild claim no longer carries a strict look on its own", 0, 0, 0, 0 },
+    { "a certification of 7 or under makes the report corroborate, never carry", 0, 7, 0, 0 },
+    { "the same with the certification at 12 or under", 0, 12, 0, 0 },
+    { "and a title with no report at all is kept back at the floor (15/13/12)", 0, 7, 1, 0 },
+    { "the floor alone, on the old strict look", 1, 0, 1, 0 },
+    /* the two lines the app's own row turns into: the same floor, with no contradiction rule beside it (guard_conf leaves
+       certyoung at 0, measured as above), once with the certificate handed over and once left for the guard to read out of
+       core/parental.c's cache — the path the boards and the title page actually take, which must give the same numbers */
+    { "the row as it ships, its card handed to the guard", 0, 0, 1, 0 },
+    { "the row as it ships, its card read where the app keeps it", 0, 0, 1, 1 } };
   for (unsigned v = 0; v < sizeof V / sizeof V[0]; v++) {
     vSm = V[v].sm; vYoung = V[v].young; vFloor = V[v].floor;
     for (int lv = 0; lv < 3; lv++) {
       int guarded = 0, wrong = 0, missed = 0, own = 0, never = 0;
       for (int i = 0; i < n; i++) {
         ParGuide g; pg_of(&t[i], &g);
-        curCert = t[i].cert;
+        curCert = V[v].nat ? 0 : t[i].cert;                   /* (0: the guard asks core/parental.c, whose stand-in here gives the same stored card back) */
         GuardConf c = cf(lv, "");
         int got = guard_check(&t[i].it, g.n ? &g : NULL, &c, NULL);
         int want = t[i].want <= lv;

@@ -38,6 +38,22 @@ static inline int parental_conf(const ParGuide *g, int cat) {
    memory or on disk); cb NULL: only fetched and kept, ahead of need (the title page asks as it opens) */
 void parental_get(const char *id, ParGuideCb cb, void *ud);
 const char *parental_cat_name(int cat);   /* translated */
+
+/* ---- the same title's age rating: IMDb's certificate cards (/titles/<tt>/certificates), which 105 of the 107 corpus
+   titles have, including 12 of the 14 that have no Parents Guide answer at all. A certificate is a different kind of
+   evidence from a report: it comes from a country's own board, it is authoritative about how grown-up a title is, and it
+   says nothing about which category that is about — so it corroborates a report, contradicts one, or judges a title no
+   report answers about, and never names a category of its own (tests/guard/corpus/README.md has the cross-tab). */
+typedef struct { int age,        /* what the label says in years: 0 for all ages, -1 when nothing readable says anything. The country the app's language points at first (core/rating.c's rating_cc), then the countries whose cards this table can read, then the highest age any country settled on: the same order tests/guard/corpus/collect.py uses, so what is measured and what is weighed are the same number. */
+                 weak,           /* 1: not what a country's board decided for its cinemas — a self-applied, streaming, home-video, edited or re-cut entry. Worth knowing, and weaker: 3 of the 107 corpus titles. */
+                 nc,             /* how many countries IMDb lists cards for at all (0: IMDb has no certificates for this title, which is a fact rather than a parse failure — 2 of the 107) */
+                 hi, lo;         /* the highest and lowest readable age over every card it lists (0 when none is readable) */
+                 char cc[4], lab[24]; } ParCert;   /* cc/lab: the country and the label exactly as IMDb wrote it ("R", "16", "Tous publics", "M18") for the entry the age came from */
+typedef void (*ParCertCb)(const ParCert *c, void *ud);
+void certificates_get(const char *id, ParCertCb cb, void *ud);    /* the same id and cb rules as parental_get; kept 30 days */
+/* the age kept in memory for a title right now, 0 when nothing is known of it (not asked, not kept, or a card for all
+   ages). Reads memory only, because the guard asks it while weighing a card; certificates_get is what puts it there. */
+int parental_cert_age(const char *id);
 /* the sentences the guide wrote under one category, as one run of words ("" when it wrote none). Read by id rather than
    carried in ParGuide: a title's sentences run to 1.5 kB and the reports ride in tables that are copied about, so the
    words stay where they were kept and the guard looks them up when it weighs a card */

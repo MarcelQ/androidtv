@@ -3,11 +3,14 @@
 #include "core/json.h"
 #include "core/i18n.h"
 #include "core/store.h"
+#include "core/rating.h"                                   /* rating_cc: whose age rating to read; rating_age: what a label means */
 #include <sys/stat.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
+#include <strings.h>
 
 #define PG_URL "https://api.tiffara.com/titles/%s/parentsGuide"
 #define KEEP 60
@@ -145,6 +148,131 @@ void parental_get(const char *id, ParGuideCb cb, void *ud) {
   char url[160]; snprintf(url, sizeof url, PG_URL, t); if (!net_get(url, on_net, a)) { free(a); return; } a->next = flying; flying = a;
 }
 const char *parental_cat_name(int cat) { return cat >= 0 && cat < PG_CATS ? T(CAT_NAME[cat]) : ""; }
+
+/* ---- IMDb's own age rating for the same title: its certificate cards. The same unofficial mirror, the same one request
+   per title, the same memory-then-disk shape as a report (30 days; 3 when nothing readable came back). It is evidence of
+   how grown-up a title is and never of which category that is about, and it is picked by country in the order
+   tests/guard/corpus/collect.py picks it, so the number measured there is the number weighed here. */
+#define CERT_URL "https://api.tiffara.com/titles/%s/certificates"
+#define CERT_MAX 64                                             /* cards of one title: 54 was the most over the corpus's 107 */
+static const char *CERT_CC[] = { "US", "GB", "IE", "CA", "AU", "NZ", "DE", "FR", "SE", "NO", "DK", "FI", "NL", "PT", "ES", "IT", "BR", "AR" };
+static const char *CERT_WEAK[] = { "self-rating", "self-applied", "self applied", "netflix", "amazon", "google play", "prime video",
+  "lsv", "suggestion", "video rating", "video", "dvd", "bluray", "blu-ray", "vhs", "cut", "re-rating", "new rating", "old rating",
+  "edited", "tv rating", "streaming" };                                        /* an entry that is not what a country's own board decided for its cinemas */
+
+/* have: this run knows what IMDb says about the title, including that it says nothing — so a title with no card opens the
+   disk once rather than once a frame, which matters because the guard reads the age while it weighs a card. */
+typedef struct { char id[16]; ParCert c; int have; } CKept;
+static CKept ckept[KEEP]; static int ckeptN, ckeptNext;
+typedef struct CAsk { char id[16]; int nw; ParCertCb cb[4]; void *ud[4]; struct CAsk *next; } CAsk;
+static CAsk *cflying;
+typedef struct { char cc[4], lab[24]; int age, weak; } Card;   /* one country's card, as the answer writes it */
+
+static void ckeep_add(const CKept *k) {
+  for (int i = 0; i < ckeptN; i++) if (!strcmp(ckept[i].id, k->id)) { ckept[i] = *k; return; }
+  CKept *e = &ckept[ckeptNext]; ckeptNext = (ckeptNext + 1) % KEEP; if (ckeptN < KEEP) ckeptN++; *e = *k; }
+
+/* a card's label as an age: core/rating.c's table (the one the viewer notice's age comes from too, so the age on a card and
+   the age the person's language was chosen for agree), plus the one pair a single table cannot hold: a bare "M" is 15 in
+   Australia and 16 in New Zealand, so that letter is read by its country here and nowhere else. */
+static int cert_age(const char *cc, const char *lab) {
+  if (lab && *lab == 'M' && !lab[1] && !strncasecmp(cc, "AU", 2)) return 15;
+  if (lab && *lab == 'M' && !lab[1] && !strncasecmp(cc, "NZ", 2)) return 16;
+  Rating r; memset(&r, 0, sizeof r); snprintf(r.rating, sizeof r.rating, "%s", lab ? lab : "");
+  return rating_age(&r); }
+static int cert_weak(const cJSON *x) {
+  const cJSON *a; cJSON_ArrayForEach(a, js_arr(x, "attributes")) {
+    const char *s = cJSON_IsString(a) ? a->valuestring : ""; if (!*s) continue;
+    for (size_t i = 0; i < sizeof CERT_WEAK / sizeof CERT_WEAK[0]; i++) if (strcasestr(s, CERT_WEAK[i])) return 1; }
+  return 0; }
+
+/* the surest card of one country: its own board's rather than a streaming or self-applied one, and the highest age among
+   what this table can read (an age is only ever asked for as a floor, so the highest readable reading is the safe one) */
+static int cert_best(const Card *cd, int n, const char *cc2) {
+  int pick = -1;
+  for (int round = 0; round < 2 && pick < 0; round++)
+    for (int i = 0; i < n; i++) {
+      if (strncasecmp(cd[i].cc, cc2, 2) || cd[i].age < 0) continue;
+      if ((round == 0) != (cd[i].weak == 0)) continue;
+      if (pick < 0 || cd[i].age > cd[pick].age) pick = i; }
+  return pick; }
+
+static void cert_path(const char *id, char *out, size_t cap) { snprintf(out, cap, "%s/cache/cert/%s", store_data_dir(), id); }
+static int cert_read(const char *id, CKept *k) {
+  char p[1300]; cert_path(id, p, sizeof p); FILE *f = fopen(p, "r"); if (!f) return 0;
+  char ln[128]; int ok = 0, age = -1, weak = 0, nc = 0, hi = 0, lo = 0; long at = 0; char cc[8] = "", lab[32] = "";
+  if (fgets(ln, sizeof ln, f)) {
+    char l2[32];                                    /* the label is the last field and may be empty: a title with no cards at all has nothing to name */
+    int n = sscanf(ln, "v1 %ld %d %d %d %d %d %7s %31[^\n]", &at, &age, &weak, &nc, &hi, &lo, cc, l2);
+    ok = n >= 7 && age >= -1 && age <= 25 && weak >= 0 && weak <= 1 && nc >= 0 && nc <= 512 && hi >= 0 && hi <= 25 && lo >= 0 && lo <= 25;
+    if (ok && n >= 8) snprintf(lab, sizeof lab, "%s", l2);
+    if (!strcmp(cc, "---")) cc[0] = 0; }            /* (written for a title IMDb lists no cards for) */
+  fclose(f);
+  if (!ok || time(NULL) - at > (age >= 0 ? 30 : 3) * 86400L) return 0;
+  memset(k, 0, sizeof *k); snprintf(k->id, sizeof k->id, "%s", id);
+  k->c.age = age; k->c.weak = weak; k->c.nc = nc; k->c.hi = hi; k->c.lo = lo;
+  snprintf(k->c.cc, sizeof k->c.cc, "%.3s", cc); snprintf(k->c.lab, sizeof k->c.lab, "%.23s", lab);
+  k->have = 1; return 1; }
+static void cert_write(const char *id, const CKept *k) {
+  char p[1300], d[1300]; snprintf(d, sizeof d, "%s/cache/cert", store_data_dir()); mkdir(d, 0755); cert_path(id, p, sizeof p);
+  FILE *f = fopen(p, "w"); if (!f) return;
+  fprintf(f, "v1 %ld %d %d %d %d %d %3s %s\n", (long)time(NULL), k->c.age, k->c.weak, k->c.nc, k->c.hi, k->c.lo,
+          k->c.cc[0] ? k->c.cc : "---", k->c.lab); fclose(f); }
+
+static void on_cert(int st, const unsigned char *body, size_t len, void *ud) {
+  CAsk *a = ud; (void)len;
+  if (st == -1) { for (CAsk **pp = &cflying; *pp; pp = &(*pp)->next) if (*pp == a) { *pp = a->next; break; } free(a); return; }
+  cJSON *j = st == 200 ? net_json(body) : NULL;
+  Card cd[CERT_MAX]; int n = 0; const cJSON *x;
+  cJSON_ArrayForEach(x, js_arr(j, "certificates")) {
+    if (n >= CERT_MAX) break;
+    const char *c2 = js_str(js_obj(x, "country"), "code", ""), *lab = js_str(x, "rating", "");
+    if (!*c2 || !*lab) continue;
+    snprintf(cd[n].cc, sizeof cd[n].cc, "%.3s", c2);
+    for (char *p = cd[n].cc; *p; p++) *p = (char)toupper((unsigned char)*p);
+    size_t o = 0; for (const unsigned char *p = (const unsigned char *)lab; *p && o + 1 < sizeof cd[n].lab; p++)
+      cd[n].lab[o++] = (*p < 0x20 || *p == 0x7f) ? ' ' : (char)*p;          /* one card stays one field of one line */
+    while (o && cd[n].lab[o - 1] == ' ') o--; cd[n].lab[o] = 0;
+    cd[n].age = cert_age(cd[n].cc, cd[n].lab); cd[n].weak = cert_weak(x); n++; }
+  net_json_free(j);
+  ParCert c; memset(&c, 0, sizeof c); c.age = -1; c.nc = n;
+  int hi = -1, lo = -1;
+  for (int i = 0; i < n; i++) if (cd[i].age >= 0) { if (hi < cd[i].age) hi = cd[i].age; if (lo < 0 || cd[i].age < lo) lo = cd[i].age; }
+  c.hi = hi > 0 ? hi : 0; c.lo = lo > 0 ? lo : 0;
+  int pick = -1; const char *own = rating_cc();
+  if ((pick = cert_best(cd, n, own)) < 0)
+    for (size_t i = 0; i < sizeof CERT_CC / sizeof CERT_CC[0] && pick < 0; i++)
+      if (strncasecmp(CERT_CC[i], own, 2)) pick = cert_best(cd, n, CERT_CC[i]);
+  if (pick < 0) {                                                          /* nothing any of those countries settled on: the highest age anywhere, its own board's entry first */
+    for (int round = 0; round < 2 && pick < 0; round++)
+      for (int i = 0; i < n; i++) if (cd[i].age >= 0 && (round == 0) == (cd[i].weak == 0) && (pick < 0 || cd[i].age > cd[pick].age)) pick = i; }
+  if (pick >= 0) { c.age = cd[pick].age; c.weak = cd[pick].weak; snprintf(c.cc, sizeof c.cc, "%.3s", cd[pick].cc); snprintf(c.lab, sizeof c.lab, "%.23s", cd[pick].lab); }
+  fprintf(stderr, "[parental] %s certificates: status %d, %d countries, age %d%s%s%s\n", a->id, st, n, c.age,
+    c.age >= 0 ? " from " : "", c.age >= 0 ? c.cc : "", c.age >= 0 && c.weak ? " (a self-applied or streaming entry)" : "");
+  CKept k; memset(&k, 0, sizeof k); snprintf(k.id, sizeof k.id, "%s", a->id); k.c = c; k.have = 1;
+  if (st == 200) { ckeep_add(&k); cert_write(a->id, &k); }                 /* (a failure is not kept: asked again next time) */
+  for (CAsk **pp = &cflying; *pp; pp = &(*pp)->next) if (*pp == a) { *pp = a->next; break; }
+  for (int i = 0; i < a->nw; i++) if (a->cb[i]) a->cb[i](&c, a->ud[i]); free(a); }
+
+void certificates_get(const char *id, ParCertCb cb, void *ud) {
+  char t[16]; if (!tt_of(id, t, sizeof t)) return;                        /* an episode: its show's cards, as its guide is */
+  for (int i = 0; i < ckeptN; i++) if (!strcmp(ckept[i].id, t)) { if (cb) cb(&ckept[i].c, ud); return; }
+  { CKept k; if (cert_read(t, &k)) { ckeep_add(&k); if (cb) cb(&k.c, ud); return; } }
+  for (CAsk *f = cflying; f; f = f->next) if (!strcmp(f->id, t)) { if (cb && f->nw < 4) { f->cb[f->nw] = cb; f->ud[f->nw] = ud; f->nw++; } return; }
+  CAsk *a = calloc(1, sizeof *a); if (!a) return; snprintf(a->id, sizeof a->id, "%s", t);
+  if (cb) { a->cb[0] = cb; a->ud[0] = ud; a->nw = 1; }
+  char url[160]; snprintf(url, sizeof url, CERT_URL, t);
+  if (!net_get(url, on_cert, a)) { free(a); return; } a->next = cflying; cflying = a; }
+
+/* what is known right now, without asking and without waiting: 0 when nothing is (which weighs as no certificate at all,
+   never as a certificate for all ages). A title asked about before but not answered is opened from disk once, and the
+   answer stays in memory for the run; when a card arrives later the guard weighs the card again (core/guard.c keeps the
+   age its verdict was weighed with). */
+int parental_cert_age(const char *id) {
+  char t[16]; if (!tt_of(id, t, sizeof t)) return 0;
+  for (int i = 0; i < ckeptN; i++) if (!strcmp(ckept[i].id, t)) return ckept[i].c.age > 0 ? ckept[i].c.age : 0;
+  CKept k; if (!cert_read(t, &k)) { memset(&k, 0, sizeof k); snprintf(k.id, sizeof k.id, "%s", t); k.c.age = -1; k.have = 1; }
+  ckeep_add(&k); return k.c.age > 0 ? k.c.age : 0; }
 
 /* the guide's sentences for one category of a title whose answer is in hand ("" when it wrote none, or when this run has
    let the answer go again: the words are only ever read where the report itself is, so losing them loses nothing that

@@ -84,6 +84,7 @@ static const Opt OUTL[] = { { "#000000", "Black" }, { "#ffffff", "White" } };
 static const Opt SPOILO[] = { { "off", "Off" }, { "blur", "Blur pictures" }, { "hide", "Blur pictures and text" } };
 static const Opt GMODE[] = { { "off", "Off" }, { "blur", "Blur the pictures" }, { "hide", "Hide the titles" } }; /* the content guard (core/guard.c) */
 static const Opt GLEV[] = { { "gentle", "Gentle" }, { "balanced", "Balanced" }, { "strict", "Strict" } };
+static const Opt GUNKN[] = { { "off", "Only by its card" }, { "age", "By its age rating too" } }; /* what to do with a title the Parents Guide says nothing about (core/guard.c's certfloor) */
 static const Opt BGS[] = { { "0", "None" }, { "1", "Solid" }, { ".6", "Transparent" } };
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
 static const Opt SHLD[] = { { "off", "Off" }, { "sound", "Block Audio" }, { "words", "Block Subtitles" }, { "both", "Audio & Subtitles" } }; /* the profanity blocker: hush rude words, dot them in the subtitles, or both halves together */
@@ -107,7 +108,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 13
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[9], audL[9], guardB[23], guardS[23], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[9], audL[9], guardB[24], guardS[24], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -277,9 +278,9 @@ static void guard_layout(void) {
   int on = strcmp(store_get("guardMode", "off"), "off") != 0, n = 0;
   guardS[n++] = guardB[0]; guardS[n++] = guardB[1];
   if (on) { char nm[150]; int k = guard_skip_names(nm, sizeof nm); /* what is kept out by hand, read again with the group */
-    if (k > 0) { char c[8]; snprintf(c, sizeof c, "%d", k); snprintf(guardB[22].ds, sizeof guardB[22].ds, "%s  \xc2\xb7  %s", T1("{n} kept", "n", c), nm); }
-    else snprintf(guardB[22].ds, sizeof guardB[22].ds, "%s", T("None so far. Hold OK on a title's card and its menu keeps that one out, picture and all"));
-    for (int i = 2; i < 23; i++) guardS[n++] = guardB[i]; }
+    if (k > 0) { char c[8]; snprintf(c, sizeof c, "%d", k); snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s  \xc2\xb7  %s", T1("{n} kept", "n", c), nm); }
+    else snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s", T("None so far. Hold OK on a title's card and its menu keeps that one out, picture and all"));
+    for (int i = 2; i < 24; i++) guardS[n++] = guardB[i]; }
   set_count(guardS, n);
 }
 static void usb_row(void) {
@@ -345,9 +346,14 @@ static void build(void) {
       set_s(s, k, guard_genre_name(i), "", OO, 2, "false"); s->sub = 1; }
     set_s(&guardB[20], "guardText", "Words in titles and summaries", "The packs' words are looked for in a title's name and summary; the packs' lists are English for now", OO, 2, "true"); guardB[20].sub = 1;
     set_s(&guardB[21], "guardWhy", "Show the reason", "The blurred card says what guarded it: the guide's category, a theme pack by its own name (\xe2\x80\x9cGuarded \xc2\xb7 Pagan holidays\xe2\x80\x9d), or a blocked genre", OO, 2, "true"); guardB[21].sub = 1;
+    /* a title the Parents Guide says nothing about at all (14 of the 107 this app was measured on), judged instead by the age
+       its own country wrote on it. Off, and the row says so with the numbers: the floor is the one rule that cannot be
+       argued with those 107 labels, because the labels for exactly those titles were written from the same empty page the
+       floor reads past — tests/guard/corpus/README.md keeps that reasoning, and the counting run prints the cost. */
+    set_s(&guardB[22], "guardUnknown", "Titles the guide says nothing about", "A title the guide has no answer for is judged by its own country's age: 15 gentle, 13 balanced, 12 strict. Measured: 5, 8 and 7 more cards kept back, none wanted by the labels", GUNKN, 2, "off"); guardB[22].sub = 1;
     /* the titles kept out of the guard by hand, from their own card's menu (core/guard.c keeps them): a row that only
       says what is kept out, and its words are made again with the group (guard_layout) */
-    set_s(&guardB[22], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[22].sub = 1; guardB[22].info = 1; guardB[22].raw = 1;
+    set_s(&guardB[23], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[23].sub = 1; guardB[23].info = 1; guardB[23].raw = 1;
   }
   set_s(&lookAcc, "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, look_def("accent")); /* first, right under its picture */
   set_s(&lookB[1], "clockFormat", "Clock", "24-hour or 12-hour time, everywhere the app shows it", CLOCKO, 2, look_def("clockFormat"));

@@ -490,13 +490,19 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
       cur.strictmild != cf->strictmild || cur.certyoung != cf->certyoung || cur.certfloor != cf->certfloor ||
       strcmp(cur.genres, gn))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting or a kept-out title moved: every verdict is made again */
   Gc *e = NULL; for (int i = 0; i < GCn; i++) if (!strcmp(GC[i].id, it->id)) { e = &GC[i]; break; }
-  int cage = cf->certAge > 0 ? cf->certAge : -1;
+  /* the age its own country wrote on it, as far as it is known: -1 when the rules say not to consult it at all (so a
+     verdict weighed without it stands), otherwise the age in memory, 0 when nothing is known of this title yet. Asked
+     from memory only: the boards ask for the cards ahead (core/parental.c's certificates_get), and when one arrives the
+     verdict is made again, because this number is part of the verdict's key. */
+  int cage = cf->certAge > 0 ? cf->certAge
+    : (cf->certfloor || cf->certyoung) ? parental_cert_age(it->id) : -1;
+  GuardConf c2 = *cf; if (cage >= 0) c2.certAge = cage;
   if (e && (e->haspg || !pg) && e->age == cage) { if (why) *why = e->why; return e->guarded; } /* its verdict stands: nothing copied, nothing weighed */
   have = 1; cur.mode = cf->mode; cur.level = cf->level; cur.cats = cf->cats; cur.themes = cf->themes;
   cur.text = cf->text; cur.gtext = cf->gtext; cur.why = cf->why; cur.gs = gsGen;
   cur.strictmild = cf->strictmild; cur.certyoung = cf->certyoung; cur.certfloor = cf->certfloor;
   snprintf(cur.genres, sizeof cur.genres, "%s", gn);
-  int sc[PG_CATS], src[PG_CATS], sn[PG_CATS], hi = guard_scores_w(it, pg, cf, sc, src, sn), cut = guard_cut(cur.level), w = GUARD_W_NONE;
+  int sc[PG_CATS], src[PG_CATS], sn[PG_CATS], hi = guard_scores_w(it, pg, &c2, sc, src, sn), cut = guard_cut(cur.level), w = GUARD_W_NONE;
   int over = 0;
   /* the first category over the line names itself; a pack that got it there says its own name. P5 asks one more question
      of a strict look: if what put it over the line is a single mild claim and nothing else was sure of that category, the
@@ -510,7 +516,7 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
          guarded on the card's words alone is one the labels want guarded (9 of them, none wrongly), while every strictness
          mistake the report drives alone (36 of the 37) rests on the crowd calling a category mild. It is the report's mild
          that is the unreliable statement, not the blurb's words. */
-  if (!over && cf->certfloor && cf->certAge >= cf->certfloor && (!pg || !pg->n)) over = 1, w = GUARD_W_CERT;
+  if (!over && c2.certfloor && c2.certAge >= c2.certfloor && (!pg || !pg->n)) over = 1, w = GUARD_W_CERT;
       /* nothing is known about this title except the age its own country wrote on it, and the person asked for unknown
          titles to be judged by that: the only source left is the one IMDb's boards wrote, and it says no category — which
          is why it acts on its own only here, where there is nothing to corroborate, and never over a title the report has

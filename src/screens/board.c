@@ -420,7 +420,11 @@ static void guard_ask_item(const Item *it) {
   if (e->asked && e->have) return;
   if (e->asked && app_now() - e->at < 25) return; /* (asked, its answer on the way: it waits its turn, one card at a time) */
   e->asked = 1; e->at = app_now(); if (!e->have) e->gen = ++GPGcookie & 0xffffffu; /* (an ask that died on its way: asked again, its old answer's place kept clear) */
-  parental_get(tt, guard_pg_cb, (void *)(uintptr_t)((e->gen << 8) | (unsigned)((int)(e - GPG) + 1))); }
+  parental_get(tt, guard_pg_cb, (void *)(uintptr_t)((e->gen << 8) | (unsigned)((int)(e - GPG) + 1)));
+  /* and its age rating, only when the person asked for titles the guide says nothing about to be judged by that (the row's
+     own numbers): the cards then decide exactly those titles, so they are the only ones worth a request for. No callback:
+     the verdict is made again when a card lands, because core/guard.c keeps the age its verdict was weighed with. */
+  if (GCF.certfloor) certificates_get(tt, NULL, NULL); }
 /* the art a card stands on, so the guard's shade is the same picture the card shows: the wide and landscape rows'
    landscape art, the rest their poster */
 static const char *guard_art(const Row *r, const Item *it, char *buf, size_t cap) {

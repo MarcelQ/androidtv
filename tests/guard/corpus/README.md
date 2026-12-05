@@ -86,11 +86,23 @@ one-request-per-title politeness): 105 have a label this table can read a countr
 A certification is a different kind of evidence from a report: authoritative about how grown-up a title is, and silent
 about which category that is about. It can never be a score in a column of its own — it sets confidence, it corroborates
 thin evidence, and above all it is the only thing IMDb says about a title whose Parents Guide is empty, which is 14 of
-these 107 and a large share of what a catalog really offers. So the counting run prints a **what-if** column, corpus
-side only, for the rule the guard does not implement yet: that a title nothing else speaks about is kept back when its
-certification reaches a floor — 15 (or R) at a gentle look, 13 at a balanced one, 12 at a strict one — saying how many
-cards that adds, how many of them titles with no report at all rather than ones the guard had something to say about,
-and how many of the new ones the labels call `never`, which is the cost as well as the catch.
+these 107 and a large share of what a catalog really offers. The rule built for that case is in the app behind the
+settings row **Titles the guide says nothing about** (`guardUnknown`, `GuardConf.certfloor`): a title with no report at
+all is kept back when the age of its own country's card reaches a floor — 15 at a gentle look, 13 at a balanced one,
+12 at a strict one. It ships **off**, and the counting run prints the numbers that decided that, both over the cards as
+they stand and over the app's own path (the certificate read out of `core/parental.c` rather than handed over, which the
+run now checks gives the same verdicts card for card):
+
+| the row | gentle | balanced | strict |
+|---|---|---|---|
+| off, as it ships | 28 / 5 / 0 | 57 / 5 / 0 | 63 / 6 / 0 |
+| on | 33 / 10 / 0 | 65 / 13 / 0 | 70 / 13 / 0 |
+
+So it adds 5, 8 and 7 cards, every one of them a card these labels say should stand clear (`wrong`), and it costs
+nothing the labels want kept back (`missed` and `ownlvl` stay 0 and 0). Read the other way it is the only rule that
+judges the 14 titles no report answers about, and of those 8 carry a card at 13 or over. The labels cannot settle that:
+they were written from the same empty page the rule reads past, which is why the row is offered with this said out loud
+and why the counting run keeps printing both sides of it.
 
 Where both sources speak — 93 titles have a report, 105 a certificate — they fall out like this, over the strongest level
 the report settled on against the age the title's own country wrote:

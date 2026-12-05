@@ -10,6 +10,10 @@ typedef struct { char rating[32]; char desc[4][64]; int ndesc; } Rating;  /* rat
    that may be gone by then passes something it can check (a session number) */
 typedef void (*RatingCb)(const Rating *r, void *ud);
 void rating_get(const char *type, const char *id, RatingCb cb, void *ud);
-/* the certification as an age: 0 all ages, 7, 12, 13, 16, 18...; -1 when it says none we can read */
+/* the country whose certification the app shows: its own language's (the full code first, since pt-BR is Brazil's and
+   pt Portugal's), US when the language names none. core/parental.c reads IMDb's own certificates by the same country,
+   so the age on a card and the age a parent chose a language for are the same number */
+const char *rating_cc(void);
+/* a certification as an age: 0 all ages, 7, 12, 13, 16, 18...; -1 when it says none we can read */
 int rating_age(const Rating *r);
 #endif

@@ -17,6 +17,8 @@ void store_set(const char *key, const char *value);
 void store_set(const char *key, const char *value) { (void)key; (void)value; }
 const char *parental_text(const char *id, int cat);
 const char *parental_text(const char *id, int cat) { (void)id; (void)cat; return ""; }   /* no report in hand in this test: only the asset's words are weighed */
+int parental_cert_age(const char *id);
+int parental_cert_age(const char *id) { (void)id; return 0; }                           /* no certificate kept either: the guard's age rules are weighed in tests/guard/test.c */
 
 static int ids;
 static Item mk(const char *name, const char *desc) {

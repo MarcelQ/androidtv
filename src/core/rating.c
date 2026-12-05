@@ -79,14 +79,22 @@ static void on_find(int st, const unsigned char *body, size_t len, void *ud) {
   net_json_free(j);
   if (!ok) wiki(a);
 }
+/* the country whose certification to show, by the app's language: the two-letter code first, the full code winning when
+   the table has it (pt is Portugal's, pt-BR Brazil's). One place states it, because the viewer notice and IMDb's own
+   certificates (core/parental.c) have to agree about which country's age a title has. */
+const char *rating_cc(void) {
+  const char *full = i18n_lang(); char lang[4]; snprintf(lang, sizeof lang, "%.2s", full);
+  const char *cc = "US";
+  for (size_t i = 0; i < sizeof RATE_CC / sizeof RATE_CC[0]; i++) if (!strcmp(RATE_CC[i][0], lang)) cc = RATE_CC[i][1];
+  for (size_t i = 0; i < sizeof RATE_CC / sizeof RATE_CC[0]; i++) if (!strcmp(RATE_CC[i][0], full)) cc = RATE_CC[i][1];
+  return cc; }
 void rating_get(const char *type, const char *id, RatingCb cb, void *ud) {
   Rating z; memset(&z, 0, sizeof z);
   if (!id || strncmp(id, "tt", 2) || !id[2] || strspn(id + 2, "0123456789") != strlen(id + 2)) { cb(&z, ud); return; }
   Ask *a = calloc(1, sizeof *a); a->cb = cb; a->ud = ud;
   snprintf(a->type, sizeof a->type, "%s", type && !strcmp(type, "series") ? "series" : "movie"); snprintf(a->id, sizeof a->id, "%s", id);
   const char *full = i18n_lang(); snprintf(a->lang, sizeof a->lang, "%.2s", full); snprintf(a->k, sizeof a->k, "r%s%s", a->id, full); /* (the full code: pt and pt-BR keep their own) */
-  snprintf(a->cc, sizeof a->cc, "US"); for (size_t i = 0; i < sizeof RATE_CC / sizeof RATE_CC[0]; i++) if (!strcmp(RATE_CC[i][0], a->lang)) snprintf(a->cc, sizeof a->cc, "%s", RATE_CC[i][1]);
-  for (size_t i = 0; i < sizeof RATE_CC / sizeof RATE_CC[0]; i++) if (!strcmp(RATE_CC[i][0], full)) snprintf(a->cc, sizeof a->cc, "%s", RATE_CC[i][1]);
+  snprintf(a->cc, sizeof a->cc, "%s", rating_cc());
   for (int i = 0; i < keptN; i++) if (!strcmp(kept[i].k, a->k)) { Rating r = kept[i].r; free(a); cb(&r, ud); return; }
   char p[64]; snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", a->id);
   if (!tmdb_request(p, on_find, a)) wiki(a);
@@ -97,7 +105,11 @@ int rating_age(const Rating *r) {
   if (strspn(s, "0123456789") == strlen(s)) return atoi(s);
   if (!strcasecmp(s, "ALL")) return 0;
   static const struct { const char *c; int age; } M[] = { { "G", 0 }, { "TV-G", 0 }, { "TV-Y", 0 }, { "U", 0 }, { "L", 0 }, { "AL", 0 }, { "TP", 0 }, { "A", 0 }, { "T", 0 }, { "KN", 0 }, { "S", 0 },
-    { "PG", 7 }, { "TV-PG", 7 }, { "TV-Y7", 7 }, { "TV-Y7-FV", 7 }, { "PG-13", 13 }, { "TV-14", 13 }, { "12A", 12 }, { "R", 16 }, { "NC-17", 18 }, { "TV-MA", 18 }, { "X", 18 } };
+    { "PG", 7 }, { "TV-PG", 7 }, { "TV-Y7", 7 }, { "TV-Y7-FV", 7 }, { "PG-13", 13 }, { "TV-14", 13 }, { "12A", 12 }, { "R", 16 }, { "NC-17", 18 }, { "TV-MA", 18 }, { "X", 18 },
+    /* the words IMDb's certificate cards write that no rating agency's abbreviation table covers: "for all" in three
+       more countries, and the ones whose letter is not an age (a bare "M" is left out of purpose: Australia reads it 15
+       and New Zealand 16, so core/parental.c reads that one by its country) */
+    { "Tous publics", 0 }, { "LIVRE", 0 }, { "BTL", 0 }, { "AA", 0 }, { "ATP", 0 }, { "APT", 0 } };
   for (size_t i = 0; i < sizeof M / sizeof M[0]; i++) if (!strcasecmp(s, M[i].c)) return M[i].age;
   int n = 0; for (const char *p = s; *p; p++) if (*p >= '0' && *p <= '9') { n = atoi(p); break; } /* "-12", "12+", "M/16": its number */
   return n > 0 && n <= 21 ? n : -1;
