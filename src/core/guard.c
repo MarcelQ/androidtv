@@ -1,0 +1,191 @@
+#include "core/guard.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include "cJSON.h"
+
+/* the packs, in their order; the ids are what guard_themes.json and (later) the store use */
+static const struct { const char *id, *name; int cat; } TH[GUARD_THEMES] = {
+  { "romance",  "Romance & sexuality",  PG_NUDITY    },
+  { "violence", "Violence & gore",      PG_VIOLENCE  },
+  { "drugs",    "Drugs & crime",        PG_DRUGS     },
+  { "horror",   "Horror & the occult",  PG_FRIGHT    },
+  { "weapons",  "Weapons & war",        PG_VIOLENCE  },
+  { "grief",    "Family & grief",       PG_FRIGHT    },
+  { "holidays", "Pagan holidays",       PG_FRIGHT    }, /* Christmas, Halloween and their like: not an advisory, but some parents guard the celebrations themselves */
+};
+const char *guard_theme_id(int i) { return i >= 0 && i < GUARD_THEMES ? TH[i].id : ""; }
+const char *guard_theme_name(int i) { return i >= 0 && i < GUARD_THEMES ? TH[i].name : ""; }
+int guard_theme_cat(int i) { return i >= 0 && i < GUARD_THEMES ? TH[i].cat : -1; }
+
+/* the genres the settings offer, named as the catalogs name them; Anime guards as frightening: a
+   block of the genre is usually about what shows draw, and its advisories sit there (an open choice) */
+static const struct { const char *name; int cat; } GG[GUARD_GENRES] = {
+  { "Horror", PG_FRIGHT }, { "True crime", PG_VIOLENCE }, { "Crime", PG_VIOLENCE },
+  { "War", PG_VIOLENCE }, { "Erotic", PG_NUDITY }, { "Anime", PG_FRIGHT },
+};
+const char *guard_genre_name(int i) { return i >= 0 && i < GUARD_GENRES ? GG[i].name : ""; }
+int guard_genre_cat(int i) { return i >= 0 && i < GUARD_GENRES ? GG[i].cat : -1; }
+
+int guard_cut(int level) { return level == 0 ? 3 : level == 2 ? 1 : 2; }
+int guard_def_cats(int level) { (void)level; return (1 << PG_CATS) - 1; }   /* every category, at every level: the strictness does the moderating */
+int guard_def_themes(int level) { return level == 0 ? (1 << GT_ROMANCE) | (1 << GT_VIOLENCE) | (1 << GT_DRUGS) | (1 << GT_HORROR) : (1 << GUARD_THEMES) - 1; } /* a gentle look keeps the grief and weapons packs off: their words turn up in plain dramas */
+int guard_def_text(int level) { (void)level; return 1; } /* the words are read at every level: the cut does the moderating, and the packs a gentle look leaves out (guard_def_themes) keep the ordinary dramas clear */
+
+/* ---- the packs' words ---- */
+#define GTW 96                                                          /* words a pack holds (the asset fits with room) */
+static struct { char w[28]; int wt; } PW[GUARD_THEMES][GTW];
+static int PN[GUARD_THEMES];
+int guard_theme_words(int i) { return i >= 0 && i < GUARD_THEMES ? PN[i] : 0; }
+
+/* the words built in, for a development run without the asset (the asset is the full list): a word
+   and its weight (1 a hint, 2 strong), "word:2" apart on spaces */
+static const char *const BUILTIN[GUARD_THEMES] = {
+  "sex:2 sexy:1 sexual:2 sexuality:2 nude:2 nudity:2 naked:1 topless:2 erotic:2 porn:2 pornography:2 orgy:2 "
+  "threesome:2 swingers:2 prostitute:2 brothel:2 seduce:2 seduction:2 affair:1 romance:1 romantic:1 mistress:1",
+  "kill:2 kills:2 killed:2 killing:2 killer:2 killers:2 murder:2 murders:2 murdered:2 murderer:2 massacre:2 "
+  "gore:2 gory:2 bloody:1 blood:1 brutal:1 torture:2 tortured:2 rape:2 rapist:2 assault:1 stab:2 stabbing:2 "
+  "knife:1 carnage:2 revenge:1 bully:1 abuse:1",
+  "drug:2 drugs:2 cocaine:2 heroin:2 cannabis:2 marijuana:2 opioid:2 addict:1 addiction:2 rehab:1 drunk:1 "
+  "alcohol:1 alcoholic:2 cartel:2 gang:1 mafia:1 crime:1 criminal:1 overdose:2 weed:1",
+  "horror:2 scary:1 nightmare:1 demon:2 demons:2 possessed:2 possession:2 exorcism:2 haunted:1 ghost:1 "
+  "witch:1 witches:1 occult:2 satan:2 devil:1 vampire:1 werewolf:1 zombie:1 zombies:1 slasher:2 creepy:1 "
+  "monster:1 cursed:1 asylum:1",
+  "gun:2 guns:2 firearm:2 shooting:2 shootout:2 shooter:2 sniper:2 bomb:2 bombing:2 weapon:1 weapons:1 "
+  "armed:1 war:1 battle:1 soldier:1 soldiers:1 military:1 combat:1 assassin:1 assassination:2",
+  "death:1 dead:1 dying:1 funeral:1 grief:1 grieving:1 mourning:1 orphan:1 suicide:2 suicidal:2 tragedy:1 "
+  "tragic:1 terminal:1 cancer:1 widow:1",
+  "halloween:2 christmas:2 xmas:2 santa:2 sleigh:2 reindeer:2 rudolf:1 elf:1 elves:1 yule:2 solstice:1 "
+  "pagan:2 wicca:2 coven:2 samhain:2 druid:1 nativity:1 advent:1 carol:1",
+};
+static void add_word(int t, const char *w, int wt) {
+  if (wt < 1) wt = 1;
+  if (wt > 2) wt = 2;
+  for (int i = 0; i < PN[t]; i++) if (!strcmp(PW[t][i].w, w)) { if (PW[t][i].wt < wt) PW[t][i].wt = wt; return; } /* a word twice: the stronger weight */
+  if (PN[t] >= GTW || !*w || strlen(w) >= sizeof PW[0][0].w) return;
+  size_t i = 0; for (; w[i]; i++) PW[t][PN[t]].w[i] = (char)tolower((unsigned char)w[i]); PW[t][PN[t]].w[i] = 0;
+  PW[t][PN[t]].wt = wt; PN[t]++;
+}
+static void load_builtin(void) {
+  for (int t = 0; t < GUARD_THEMES; t++) { PN[t] = 0;
+    const char *s = BUILTIN[t];
+    while (*s) { const char *e = s; while (*e && *e != ' ') e++;
+      char b[32]; size_t n = (size_t)(e - s); if (n < sizeof b) { memcpy(b, s, n); b[n] = 0;
+        char *c = strchr(b, ':'); int wt = 1; if (c) { *c = 0; wt = atoi(c + 1); }
+        if (*b) add_word(t, b, wt); }
+      s = *e ? e + 1 : e; } }
+}
+
+/* guard_themes.json: { "themes": [ { "id": "romance", "words": [ ["sex",2], ["romance",1], "plain" ] } ] };
+   read once and for all (the boards only weigh cards afterwards) */
+static int load_file(const char *assetDir) {
+  char path[1024]; snprintf(path, sizeof path, "%s/guard_themes.json", assetDir);
+  FILE *f = fopen(path, "rb"); if (!f) return 0;
+  fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+  if (sz <= 0 || sz > 262144) { fclose(f); return 0; }
+  char *b = malloc((size_t)sz + 1); if (!b) { fclose(f); return 0; }
+  size_t got = fread(b, 1, (size_t)sz, f); fclose(f); b[got] = 0;
+  cJSON *root = cJSON_Parse(b); free(b); if (!root) return 0;
+  int seen = 0;
+  for (int t = 0; t < GUARD_THEMES; t++) {
+    cJSON *th = NULL, *e = NULL;
+    cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(root, "themes"))
+      { cJSON *id = cJSON_GetObjectItemCaseSensitive(e, "id"); if (cJSON_IsString(id) && !strcmp(id->valuestring, TH[t].id)) { th = e; break; } }
+    if (!th) continue;
+    PN[t] = 0;
+    const cJSON *ws = cJSON_GetObjectItemCaseSensitive(th, "words"), *w = NULL;
+    cJSON_ArrayForEach(w, ws)
+      if (cJSON_IsString(w)) add_word(t, w->valuestring, 1);
+      else if (cJSON_IsArray(w)) { const cJSON *a0 = cJSON_GetArrayItem(w, 0), *a1 = cJSON_GetArrayItem(w, 1);
+        if (cJSON_IsString(a0)) add_word(t, a0->valuestring, cJSON_IsNumber(a1) ? (int)a1->valuedouble : 1); }
+    if (PN[t]) seen++;
+  }
+  cJSON_Delete(root);
+  return seen == GUARD_THEMES;
+}
+void guard_init(const char *assetDir) {
+  load_builtin();
+  if (assetDir && !load_file(assetDir)) fprintf(stderr, "[guard] guard_themes.json not read, the built-in words stand\n");
+}
+
+/* ---- the word scan: whole words only, no case ("sex" is not in "sexist"; an apostrophe or a dash
+   ends a word, so "killer's" and "self-harm" read as their parts; foreign letters are kept as parts
+   of theirs, so no English word cuts inside one) ---- */
+typedef struct { int maxw, first, dist; } Scan;                            /* dist stops at 2: two distinct words set the score anyway */
+static void scan_pack(int t, const char *s, Scan *sc) {
+  if (!s) return;
+  const unsigned char *p = (const unsigned char *)s; char tok[40];
+  while (*p) {
+    if (*p < 0x80 && !isalnum(*p)) { p++; continue; }
+    int n = 0;
+    while (*p && (*p >= 0x80 || isalnum(*p))) { if (n < (int)sizeof tok - 1) tok[n++] = (char)tolower(*p); p++; }
+    tok[n] = 0;
+    for (int k = 0; k < PN[t]; k++) if (!strcmp(tok, PW[t][k].w)) {
+      if (PW[t][k].wt > sc->maxw) sc->maxw = PW[t][k].wt;
+      if (!sc->dist) { sc->first = k; sc->dist = 1; } else if (k != sc->first) sc->dist = 2; /* the same word twice is one hint */
+      break; }
+  }
+}
+static int pack_score(int t, const Item *it) {                            /* the name and the summary weighed together */
+  Scan sc = { 0, 0, 0 }; scan_pack(t, it->name, &sc); scan_pack(t, it->description, &sc);
+  if (!sc.dist) return 0;
+  int s = sc.maxw + (sc.dist >= 2 ? 2 : 0);
+  return s > 3 ? 3 : s;
+}
+
+/* is this genre in the item's comma list (whole names, no case) */
+static int has_genre(const char *list, const char *g) {
+  if (!list || !*list) return 0;
+  size_t gl = strlen(g);
+  for (const char *p = list; *p;) {
+    while (*p == ' ' || *p == ',') p++;
+    const char *e = p; while (*e && *e != ',') e++;
+    const char *q = e; while (q > p && (q[-1] == ' ' || q[-1] == '\t')) q--;
+    if ((size_t)(q - p) == gl && !strncasecmp(p, g, gl)) return 1;
+    p = *e ? e + 1 : e;
+  }
+  return 0;
+}
+
+int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS]) {
+  for (int i = 0; i < PG_CATS; i++) out[i] = 0;
+  if (!cf || !cf->mode) return 0;
+  if (pg) for (int k = 0; k < pg->n; k++)
+    if (pg->cat[k] >= 0 && pg->cat[k] < PG_CATS && (cf->cats & (1 << pg->cat[k]))) out[pg->cat[k]] = pg->lvl[k]; /* mild 1, moderate 2, severe 3, as the guide gives them */
+  if (cf->text) for (int t = 0; t < GUARD_THEMES; t++) {
+    if (!(cf->themes & (1 << t)) || !(cf->cats & (1 << TH[t].cat))) continue;
+    int s = pack_score(t, it); if (s > out[TH[t].cat]) out[TH[t].cat] = s;
+  }
+  if (cf->genres && *cf->genres) for (int g = 0; g < GUARD_GENRES; g++)
+    if ((cf->cats & (1 << GG[g].cat)) && has_genre(cf->genres, GG[g].name) && has_genre(it->genres, GG[g].name)) out[GG[g].cat] = 3; /* a blocked genre: no scoring about it */
+  int hi = 0;
+  for (int c = 0; c < PG_CATS; c++) if ((cf->cats & (1 << c)) && out[c] > hi) hi = out[c];
+  return hi;
+}
+
+/* ---- the verdict, kept per title (the boards re-draw a row every frame; a card seen before its
+   guide comes is weighed again when it does) ---- */
+#define GC_N 512
+typedef struct { char id[SB_ID]; int guarded, cat, haspg; } Gc;
+static Gc GC[GC_N]; static int GCn, GCpos;
+static struct { int mode, level, cats, themes, text, why; char genres[256]; } cur; static int have;
+
+int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *cat) {
+  if (cat) *cat = -1;
+  if (!it || !it->id[0] || !cf || !cf->mode) return 0;
+  if (have && (cur.mode != cf->mode || cur.level != cf->level || cur.cats != cf->cats ||
+      cur.themes != cf->themes || cur.text != cf->text || cur.why != cf->why ||
+      strcmp(cur.genres, cf->genres ? cf->genres : ""))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting moved: every verdict is made again */
+  have = 1; cur.mode = cf->mode; cur.level = cf->level; cur.cats = cf->cats; cur.themes = cf->themes;
+  cur.text = cf->text; cur.why = cf->why; snprintf(cur.genres, sizeof cur.genres, "%s", cf->genres ? cf->genres : "");
+  Gc *e = NULL; for (int i = 0; i < GCn; i++) if (!strcmp(GC[i].id, it->id)) { e = &GC[i]; break; }
+  if (e && (e->haspg || !pg)) { if (cat) *cat = e->cat; return e->guarded; }
+  int sc[PG_CATS], hi = guard_scores(it, pg, cf, sc), cut = guard_cut(cur.level), why = -1;
+  for (int c = 0; c < PG_CATS && hi >= cut; c++) if ((cur.cats & (1 << c)) && sc[c] >= cut) { why = c; break; }
+  if (!e) { e = &GC[GCpos]; GCpos = (GCpos + 1) % GC_N; if (GCn < GC_N) GCn++; snprintf(e->id, sizeof e->id, "%s", it->id); }
+  e->guarded = hi >= cut, e->cat = e->guarded && cur.why ? why : -1, e->haspg = pg != NULL;
+  if (cat) *cat = e->cat;
+  return e->guarded;
+}

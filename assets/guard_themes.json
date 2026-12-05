@@ -1,0 +1,77 @@
+{
+  "_note": "The content guard's theme word packs (src/core/guard.c reads this once). A pack guards in one parental category; words are matched whole and without case over a title's name and summary; weight 1 is a hint, 2 a strong one. One strong word or two hints make a full mark.",
+  "themes": [
+    { "id": "romance", "words": [
+      ["sex",2], ["sexed",2], ["sexes",2], ["sexy",1], ["sexual",2], ["sexuality",2], ["sexually",2],
+      ["nude",2], ["nudes",2], ["nudity",2], ["nudist",1], ["nudists",1], ["naked",1], ["topless",2],
+      ["erotic",2], ["erotica",2], ["porn",2], ["porno",1], ["pornography",2], ["pornographic",2],
+      ["orgy",2], ["orgies",2], ["threesome",2], ["threesomes",2], ["swingers",2], ["stripper",1],
+      ["prostitute",2], ["prostitutes",2], ["prostitution",2], ["brothel",2], ["brothels",2],
+      ["seduce",2], ["seduced",2], ["seduces",2], ["seducing",2], ["seduction",2], ["affair",1],
+      ["affairs",1], ["romance",1], ["romances",1], ["romantic",1], ["mistress",1], ["hookup",1],
+      ["hookups",1], ["marriage",1], ["wedding",1], ["honeymoon",1], ["infidelity",2]
+    ]},
+    { "id": "violence", "words": [
+      ["kill",2], ["kills",2], ["killed",2], ["killing",2], ["killings",2], ["killer",2], ["killers",2],
+      ["murder",2], ["murders",2], ["murdered",2], ["murdering",2], ["murderer",2], ["murderers",2],
+      ["massacre",2], ["massacres",2], ["slaughter",2], ["slaughtered",2], ["gore",2], ["gory",2],
+      ["blood",1], ["bloodshed",2], ["bloody",1], ["brutal",1], ["brutality",1], ["brutally",1],
+      ["torture",2], ["tortured",2], ["tortures",2], ["torturing",2], ["rape",2], ["rapes",2],
+      ["rapist",2], ["rapists",2], ["assault",1], ["assaulted",1], ["stab",2], ["stabs",2], ["stabbed",2],
+      ["stabbing",2], ["knife",1], ["knives",1], ["carnage",2], ["revenge",1], ["vendetta",1],
+      ["bully",1], ["bullies",1], ["bullying",1], ["abuse",1], ["abused",1], ["abuses",1], ["abusive",1],
+      ["fight",1], ["fighting",1], ["brawl",1], ["riot",1], ["riots",1], ["warrior",1], ["gladiator",1]
+    ]},
+    { "id": "drugs", "words": [
+      ["drug",2], ["drugs",2], ["drugged",1], ["cocaine",2], ["heroin",2], ["fentanyl",2], ["opioid",2],
+      ["opioids",2], ["cannabis",2], ["marijuana",2], ["weed",1], ["stoned",1],
+      ["addict",1], ["addicts",1], ["addiction",2], ["addicted",1], ["rehab",1], ["alcohol",1],
+      ["alcoholic",2], ["alcoholism",2], ["drunk",1], ["drunken",1], ["binge",1], ["binging",1],
+      ["overdose",2], ["overdosed",2], ["cartel",2], ["cartels",2], ["gang",1], ["gangs",1],
+      ["gangster",1], ["gangsters",1], ["mafia",1], ["mob",1], ["crime",1], ["crimes",1], ["criminal",1],
+      ["criminals",1], ["heist",1], ["robbery",1], ["smuggler",2], ["smuggling",2],
+      ["trafficking",2], ["dealer",1], ["dealers",1], ["booze",1]
+    ]},
+    { "id": "horror", "words": [
+      ["horror",2], ["horrors",2], ["horrible",1], ["scary",1], ["nightmare",1], ["nightmares",1],
+      ["demon",2], ["demons",2], ["demonic",2], ["possessed",2], ["possession",2], ["exorcism",2],
+      ["exorcist",2], ["haunted",1], ["haunting",1], ["ghost",1], ["ghosts",1], ["poltergeist",1],
+      ["witch",1], ["witches",1], ["warlock",1], ["spell",1], ["spells",1], ["curse",1], ["cursed",1],
+      ["occult",2], ["satan",2], ["satanic",2], ["devil",1], ["devils",1], ["vampire",1], ["vampires",1],
+      ["werewolf",1], ["werewolves",1], ["zombie",1], ["zombies",1], ["slasher",2], ["slashers",2],
+      ["creepy",1], ["monster",1], ["monsters",1], ["asylum",1], ["crypt",1],
+      ["graveyard",1], ["cemetery",1], ["evil",1], ["frightening",1], ["fear",1], ["terrified",1],
+      ["terror",1], ["paranormal",1], ["supernatural",1]
+    ]},
+    { "id": "weapons", "words": [
+      ["gun",2], ["guns",2], ["gunfire",2], ["gunman",2], ["firearm",2], ["firearms",2], ["pistol",1],
+      ["pistols",1], ["rifle",1], ["rifles",1], ["revolver",1], ["uzi",1],
+      ["shooting",2], ["shootings",2], ["shootout",2], ["shootouts",2], ["shooter",2], ["shooters",2],
+      ["sniper",2], ["snipers",2], ["bomb",2], ["bombs",1], ["bombing",2], ["bombings",1], ["bombman",2],
+      ["explosive",1], ["explosives",1], ["explosion",1], ["explosions",1], ["grenade",1], ["grenades",1],
+      ["missile",1], ["missiles",1], ["nuke",2], ["nuclear",1], ["weapon",1], ["weapons",1], ["armed",1],
+      ["war",1], ["warfare",1], ["wartime",1], ["battle",1], ["battles",1], ["battlefield",1],
+      ["soldier",1], ["soldiers",1], ["military",1], ["combat",1], ["assassin",1], ["assassins",1],
+      ["assassination",2], ["assassinations",2], ["invasion",1], ["bombardment",2]
+    ]},
+    { "id": "grief", "words": [
+      ["death",1], ["deaths",1], ["die",1], ["dies",1], ["dying",1], ["dead",1], ["funeral",1],
+      ["funerals",1], ["grief",1], ["grieving",1], ["mourning",1], ["mourn",1], ["orphan",1],
+      ["orphaned",1], ["widow",1], ["widowed",1], ["orphanage",1], ["suicide",2], ["suicides",2],
+      ["suicidal",2], ["tragedy",1], ["tragic",1], ["tragically",1], ["terminal",1],
+      ["cancer",1], ["illness",1], ["epidemic",1], ["pandemic",1], ["famine",1],
+      ["holocaust",2], ["genocide",2], ["refugee",1], ["refugees",1], ["kidnapped",2], ["kidnapping",2],
+      ["hostage",1], ["hostages",1], ["abandoned",1], ["abandonment",1], ["divorce",1], ["divorced",1]
+    ]},
+    { "id": "holidays", "words": [
+      ["halloween",2], ["christmas",2], ["xmas",2], ["noel",1], ["santa",2],
+      ["claus",1], ["sleigh",2], ["sleighs",2], ["reindeer",2], ["rudolf",1], ["elf",1], ["elves",1],
+      ["yule",2], ["solstice",1], ["pagan",2], ["pagans",1], ["wicca",2], ["wiccan",1], ["coven",2],
+      ["covens",2], ["samhain",2], ["druid",1], ["druids",1], ["nativity",1],
+      ["advent",1], ["carol",1], ["carols",1], ["gingerbread",1], ["costume",1], ["costumes",1],
+      ["witch",1], ["witches",1], ["spell",1], ["spells",1], ["haunted",1], ["graveyard",1],
+      ["pumpkin",2], ["pumpkins",2], ["maypole",1], ["easter",1], ["bonfire",1], ["bonfires",1],
+      ["harvest",1], ["feast",1]
+    ]}
+  ]
+}
