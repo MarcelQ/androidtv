@@ -107,7 +107,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 13
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[7], guardB[22], guardS[22], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[7], guardB[23], guardS[23], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -275,7 +275,10 @@ static void play_layout(void) {
 static void guard_layout(void) {
   int on = strcmp(store_get("guardMode", "off"), "off") != 0, n = 0;
   guardS[n++] = guardB[0]; guardS[n++] = guardB[1];
-  if (on) for (int i = 2; i < 22; i++) guardS[n++] = guardB[i];
+  if (on) { char nm[150]; int k = guard_skip_names(nm, sizeof nm); /* what is kept out by hand, read again with the group */
+    if (k > 0) { char c[8]; snprintf(c, sizeof c, "%d", k); snprintf(guardB[22].ds, sizeof guardB[22].ds, "%s  \xc2\xb7  %s", T1("{n} kept", "n", c), nm); }
+    else snprintf(guardB[22].ds, sizeof guardB[22].ds, "%s", T("None so far. Hold OK on a title's card and its menu keeps that one out, picture and all"));
+    for (int i = 2; i < 23; i++) guardS[n++] = guardB[i]; }
   set_count(guardS, n);
 }
 static void usb_row(void) {
@@ -337,6 +340,9 @@ static void build(void) {
       set_s(s, k, guard_genre_name(i), "", OO, 2, "false"); s->sub = 1; }
     set_s(&guardB[20], "guardText", "Words in titles and summaries", "The packs' words are looked for in a title's name and summary; the packs' lists are English for now", OO, 2, "true"); guardB[20].sub = 1;
     set_s(&guardB[21], "guardWhy", "Show the reason", "The blurred card says what guarded it: the guide's category, a theme pack by its own name (\xe2\x80\x9cGuarded \xc2\xb7 Pagan holidays\xe2\x80\x9d), or a blocked genre", OO, 2, "true"); guardB[21].sub = 1;
+    /* the titles kept out of the guard by hand, from their own card's menu (core/guard.c keeps them): a row that only
+      says what is kept out, and its words are made again with the group (guard_layout) */
+    set_s(&guardB[22], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[22].sub = 1; guardB[22].info = 1; guardB[22].raw = 1;
   }
   set_s(&lookAcc, "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, look_def("accent")); /* first, right under its picture */
   set_s(&lookB[1], "clockFormat", "Clock", "24-hour or 12-hour time, everywhere the app shows it", CLOCKO, 2, look_def("clockFormat"));
@@ -504,7 +510,7 @@ static float right_w(const Setting *o, int focused) { /* what sits right of the 
 #define DS_PX 26     /* a setting's description: 26 px on 34 px lines, at most 3 lines */
 #define DS_LH 34.0f
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
-static int keep_ds(const Setting *o) { return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") || !strcmp(o->k, "__tserver") || !strcmp(o->k, "__homeEdit") || !strcmp(o->k, "__pstudio") || (!strncmp(o->k, "adOn_", 5) && !strcmp(store_get(o->k, "true"), "false")); } /* (Home Studio: its one line under it; an addon switched off: whose it is off for) */
+static int keep_ds(const Setting *o) { return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") || !strcmp(o->k, "__tserver") || !strcmp(o->k, "__homeEdit") || !strcmp(o->k, "__pstudio") || !strcmp(o->k, "__gskip") || (!strncmp(o->k, "adOn_", 5) && !strcmp(store_get(o->k, "true"), "false")); } /* (Home Studio: its one line under it; the guard's kept-out titles: their names, where they are kept out; an addon switched off: whose it is off for) */
 static int ds_lines(const Setting *o) { if (!o->ds[0] || !keep_ds(o)) return 0; int n = text_wrap_count(o->raw ? o->ds : T(o->ds), CLW - 48 - right_w(o, 0), 3, DS_PX, 400, 0); return n < 1 ? 1 : n; }
 static unsigned hash_s(const char *s, unsigned h) { while (*s) h = h * 31 + (unsigned char)*s++; return h; }
 /* what a row draws beside its words, measured once: again when the layout is redone, its value or the language

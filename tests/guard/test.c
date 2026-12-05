@@ -1,6 +1,8 @@
 /* tests/guard: the content guard's weighing (src/core/guard.c).
    Built-in words (no asset): parental levels, the packs over name and summary, blocked genres,
-   the strictness cuts, whole-word matching, and the verdict cache. */
+   the strictness cuts, whole-word matching, and the verdict cache. And the two things a person sets by hand over a
+   single title: a report that arrives while its card stands (guard_guide), and the titles kept out of the guard
+   from their card's menu (guard_skip_set, kept in the store as guardSkip). */
 #include <stdio.h>
 #include <string.h>
 #include "core/guard.h"
@@ -8,15 +10,21 @@
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 
-/* guard.c keeps when a title was shown clear on the app's clock, and its rules are read from the store: both stand in
-   here — a clock the test moves by hand, and a few keys the rules read as if a person had set them */
+/* guard.c keeps when a title was shown clear on the app's clock, and reads its rules and its kept-out titles from the
+   store and writes the list back: all of that stands in here — a clock the test moves by hand, and the keys as a person
+   left them, in their own bytes because the guard writes its list into them */
 static double clk = 1000; double app_now(void); double app_now(void) { return clk; }
-static struct { const char *k, *v; } svals[8]; static int nsval;
+static struct { char k[24], v[1024]; } svals[12]; static int nsval;
 const char *store_get(const char *key, const char *def);
 const char *store_get(const char *key, const char *def) {
   for (int i = 0; i < nsval; i++) if (!strcmp(svals[i].k, key)) return svals[i].v;
   return def; }
-static void sset(const char *k, const char *v) { for (int i = 0; i < nsval; i++) if (!strcmp(svals[i].k, k)) { svals[i].v = v; return; } svals[nsval].k = k; svals[nsval].v = v; nsval++; }
+void store_set(const char *key, const char *value);
+void store_set(const char *key, const char *value) {
+  for (int i = 0; i < nsval; i++) if (!strcmp(svals[i].k, key)) { snprintf(svals[i].v, sizeof svals[i].v, "%s", value ? value : ""); return; }
+  if (nsval >= (int)(sizeof svals / sizeof *svals)) return;
+  snprintf(svals[nsval].k, sizeof svals[nsval].k, "%s", key); snprintf(svals[nsval].v, sizeof svals[nsval].v, "%s", value ? value : ""); nsval++; }
+static void sset(const char *k, const char *v) { store_set(k, v); }
 
 static int ids;
 static Item mk(const char *name, const char *desc, const char *genres) {
@@ -25,6 +33,15 @@ static Item mk(const char *name, const char *desc, const char *genres) {
   snprintf(it.name, sizeof it.name, "%s", name); snprintf(it.description, sizeof it.description, "%s", desc);
   snprintf(it.genres, sizeof it.genres, "%s", genres ? genres : ""); return it;
 }
+/* a card with a real IMDb id, as the catalogs give them: the reports and the kept-out titles are keyed on the tt inside
+   the id (the boards' ids are bare, an episode's carries its season and episode after it), so these tests need those */
+static Item mkid(const char *id, const char *name, const char *desc, const char *genres) {
+  Item it; memset(&it, 0, sizeof it);
+  snprintf(it.id, sizeof it.id, "%s", id);
+  snprintf(it.name, sizeof it.name, "%s", name); snprintf(it.description, sizeof it.description, "%s", desc);
+  snprintf(it.genres, sizeof it.genres, "%s", genres ? genres : ""); return it;
+}
+static ParGuide pgsevere(int cat, int lvl) { ParGuide g; memset(&g, 0, sizeof g); g.n = 1; g.cat[0] = cat; g.lvl[0] = lvl; return g; }
 
 static GuardConf cf(int mode, int level) {
   GuardConf c; memset(&c, 0, sizeof c);
@@ -152,6 +169,59 @@ int main(void) {
     CHECK(guard_quiet(&plain) == 0 && guard_ask_open(&plain, NULL) == 0);        /* the rules off: nothing is kept back, and OK opens at once */
     sset("guardMode", "hide");
     CHECK(guard_quiet(&plain) == 1 && guard_reveal_at(plain.id) == 0); }         /* ...and on again, as the person left it (its cards: hide takes them, blur hides them) */
+
+  /* --- a report that arrives while its card stands: the guard keeps it and weighs the card again with it. (This is what
+     the boards used to get wrong: the drawer weighs a card every frame with nothing in hand, and the verdict made
+    before the report came stood for the rest of the run, so a title with a severe report stayed clear) --- */
+  sset("guardMode", "blur"); sset("guardLevel", "strict");
+  { Item got = mkid("imdb:tt0944947", "Game of Thrones", "Nine noble families vie for the Iron Throne.", "Drama,Fantasy");
+    ParGuide sev = pgsevere(PG_NUDITY, PG_SEVERE);
+    CHECK(guard_quiet(&got) == 0);                                            /* no report yet, and nothing in its own words: clear */
+    guard_guide(got.id, &sev);                                                /* the report the app asked for, answered */
+    CHECK(guard_quiet(&got) == 1);                                            /* the same card, weighed again with it */
+    Item bare = mkid("tt0944947", "Game of Thrones", "Nine noble families vie for the Iron Throne.", "Drama,Fantasy");
+    CHECK(guard_quiet(&bare) == 1);                                           /* another card of it, its id bare, no "imdb:" */
+    Item ep = mkid("tt0944947:1:1", "Winter Is Coming", "Lord Ned Stark.", "Drama");
+    CHECK(guard_quiet(&ep) == 1);                                                /* an episode card is weighed with its show's report:
+                                                                                    parental.c answers an episode id with the show's */
+    CHECK(guard_never(ep.id) == 0); }
+  { Item late = mkid("tt1234567", "The Wishing Grave", "a demon, a possession and a rite", "Horror");
+    CHECK(guard_ask_open(&late, NULL) == 1);                                  /* shown clear first, as a hidden episode's still is */
+    ParGuide sev = pgsevere(PG_FRIGHT, PG_SEVERE); guard_guide(late.id, &sev);
+    CHECK(guard_quiet(&late) == 0 && guard_reveal_at(late.id) > 0); }         /* a report does not take back what was asked to see */
+
+  /* --- "Never guard this title": one title kept out of the guard by hand, from its card's menu, and back in it. Kept in
+     the store (guardSkip), so it stands across restarts, and Settings lists it (guard_skip_names) --- */
+  { Item bb = mkid("tt0903747", "Breaking Bad", "A chemistry teacher turns to making methamphetamine.", "Crime,Drama");
+    ParGuide sev = pgsevere(PG_DRUGS, PG_SEVERE); guard_guide(bb.id, &sev);
+    CHECK(guard_quiet(&bb) == 1);                                             /* guards with its report, strict or not */
+    CHECK(guard_never(bb.id) == 0);
+    guard_skip_set(bb.id, "Breaking Bad", 1);
+    CHECK(guard_never(bb.id) == 1);
+    CHECK(guard_quiet(&bb) == 0);                                             /* not its art, not its words, not its trailer */
+    int why = GUARD_W_NONE; GuardConf b = cf(2, 2);
+    CHECK(guard_check(&bb, &sev, &b, &why) == 0 && why == GUARD_W_NONE);      /* not even weighed with its report */
+    CHECK(guard_ask_open(&bb, NULL) == 0);                                    /* OK opens at once: there is nothing to show first */
+    char sv[1024]; snprintf(sv, sizeof sv, "%s", store_get("guardSkip", ""));
+    CHECK(strstr(sv, "tt0903747|Breaking Bad") != 0);                         /* written where it is kept, with its name for Settings */
+    char nm[200]; CHECK(guard_skip_names(nm, sizeof nm) == 1 && strstr(nm, "Breaking Bad"));
+    Item ep = mkid("tt0903747:3:5", "I See You", "Heisenberg.", "Crime");
+    CHECK(guard_never(ep.id) == 1 && guard_quiet(&ep) == 0);                  /* its episode cards and its page: one title, one answer */
+    clk += 1; guard_skip_set("imdb:tt0903747", "Breaking Bad", 0);            /* back in it, asked from another card of it */
+    CHECK(guard_never(bb.id) == 0 && guard_never(ep.id) == 0);
+    CHECK(guard_quiet(&bb) == 1);                                             /* and it guards again, the report still in hand */
+    CHECK(store_get("guardSkip", "")[0] == 0);
+    CHECK(guard_skip_names(nm, sizeof nm) == 0); }
+  { Item got = mkid("tt0944947", "Game of Thrones", "Nine noble families vie for the Iron Throne.", "Drama,Fantasy");
+    ParGuide sev = pgsevere(PG_VIOLENCE, PG_SEVERE); guard_guide(got.id, &sev);
+    CHECK(guard_ask_open(&got, NULL) == 1);                                   /* shown clear: its picture came back */
+    guard_skip_set(got.id, "Game of Thrones", 1);                             /* kept out: the reveal is beside the point now */
+    CHECK(guard_never(got.id) == 1);
+    clk += 1; guard_skip_set(got.id, "Game of Thrones", 0);                   /* back in it */
+    CHECK(guard_never(got.id) == 0);
+    CHECK(guard_reveal_at(got.id) == 0);                                      /* its "shown clear" let go with it: the card keeps the
+                                                                                 picture back again, as it did before it was asked for */
+    CHECK(guard_quiet(&got) == 1); }
 
   printf("guard: ok\n");
   printf("%d failure(s)\n", fails);

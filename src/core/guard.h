@@ -70,8 +70,20 @@ void guard_reveal(const char *id);                     /* shown clear from now (
 double guard_reveal_at(const char *id);                /* when it was shown clear, 0: never (so: still blurred) */
 /* OK on a guarded card: 1 — the key stops there and the card is shown clear (its blur fading off, its eye going, as a
    hidden episode's still does); the next OK, and every later card of this title, opens it as any other. pg: the guide
-   where the caller has it (NULL: weighed by its words and genres, or the verdict already kept) */
+   where the caller has it (NULL: the report already kept for this title, or weighed by its words and genres) */
 int guard_ask_open(const Item *it, const ParGuide *pg);
+
+/* a report that came for a title on screen (core/parental.c): kept here too, so the boards weighing a card every frame
+   weigh it with the report, not only with its words. Its verdict is made again (a title that stood clear may guard now) */
+void guard_guide(const char *id, const ParGuide *g);
+
+/* the titles the person keeps out of the guard themselves, from their card's menu: "Never guard this title". Kept in
+   the store (guardSkip: "imdb:tt0901451|Game of Thrones" apart on commas), so it stands across restarts, and a title
+   kept out is never blurred nor taken away anywhere — its cards, its page, its search result. guard_skip_names fills
+   out with their names for Settings and returns how many there are */
+int  guard_never(const char *id);                         /* this title kept out: nothing of it is ever guarded */
+void guard_skip_set(const char *id, const char *name, int on); /* out of the guard, or back in it */
+int  guard_skip_names(char *out, size_t cap);
 
 /* the content guard's packs, read once from the asset (assets/guard_themes.json), the built-in words
    beside them: the asset's list is fuller, and the app reads English labels and translates at the draw */

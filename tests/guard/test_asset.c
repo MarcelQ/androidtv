@@ -8,10 +8,13 @@
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 
-/* guard.c's own clock and store, standing in as they do for the weighing test (guard_ask_open reads the rules) */
+/* guard.c's own clock and store, standing in as they do for the weighing test (guard_ask_open reads the rules). The
+   store keeps nothing here: this test only reads the rules and the words, and never writes a kept-out title */
 static double clk = 1000; double app_now(void); double app_now(void) { return clk; }
 const char *store_get(const char *key, const char *def);
 const char *store_get(const char *key, const char *def) { (void)key; return def; }
+void store_set(const char *key, const char *value);
+void store_set(const char *key, const char *value) { (void)key; (void)value; }
 
 static int ids;
 static Item mk(const char *name, const char *desc) {

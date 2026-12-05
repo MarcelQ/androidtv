@@ -32,19 +32,20 @@
 #include <string.h>
 #include "core/hit.h"
 #include "core/taste.h"
+#include "core/guard.h"
 
 #define CW 640.0f
 #define PX 36.0f
 #define IH 64.0f    /* an option, and 4 between them */
-enum { A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_DISMISS, A_PIN, A_FORGET, A_CHSTREAMS, A_EDITHOME, A_MARK };
+enum { A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_DISMISS, A_PIN, A_FORGET, A_CHSTREAMS, A_EDITHOME, A_MARK, A_GUARD };
 static struct {
-  int open, closing, idx, n; int acts[12]; char labels[12][96]; const char *icons[12]; int mk; /* mk: the mark under the focus on the marks' row (0 Love, 1 Like, 2 Not for me) */ Item it; char kind[32], sub[400];
+  int open, closing, idx, n; int acts[14]; char labels[14][96]; const char *icons[14]; int mk; /* mk: the mark under the focus on the marks' row (0 Love, 1 Like, 2 Not for me) */ Item it; char kind[32], sub[400];
   Tween x, op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */ Tween out, grow; double openAt; SGlass glass; FPill pill; Nudge nudge; float h, titleLines;
   float from[5]; /* the card that was held, as it sat on screen: Reviews grows out of it */
   Screen *under; /* the overlay it opened over (All channels): it has the keys again when the menu closes */
 } M;
 static void close(void) { if (!M.open) return; M.open = 0; M.closing = 1; app_occluder_drop(); if (app_overlay) app_overlay = M.under; M.under = NULL; tween_set(&M.out, M.op.v); tween_to(&M.out, 0, 0.18f, EASE_IN_OUT); tween_to(&M.x, 28, 0.2f, EASE_CSS_EASEOUT); }
-static void add(int a, const char *icon, const char *label) { if (M.n >= 12) return; M.acts[M.n] = a; M.icons[M.n] = icon; snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label); M.n++; }
+static void add(int a, const char *icon, const char *label) { if (M.n >= 14) return; M.acts[M.n] = a; M.icons[M.n] = icon; snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label); M.n++; } /* (14: the fullest card's eleven options, the guard's own row, and room to spare — its card is as tall as its options and fits the screen) */
 static void on_meta_toggle(cJSON *m, void *ud) { (void)ud; Item it = M.it; lib_toggle_watched(&it, js_arr(m, "videos")); app_refresh_boards(); if (SCR == SCR_DETAIL) detail_refresh_watched(); }
 /* what an action did, said on the title's own card: a glass chip over it ("Added to Library", "Marked as watched");
    adding, it then folds into its icon, which flies up to the Library tab in one eased arc (a faint trail behind it)
@@ -158,6 +159,9 @@ static void act(int a) {
       float by = SB_H / 2 - M.h / 2 + items_y() + i * (IH + 4); revpanel_from_button(); revpanel_show(&it, 0, card_x() + PX, by, CW - 2 * PX, IH, 16); break; }
     case A_MARK: { static const int MK[3] = { TASTE_LOVE, TASTE_LIKE, TASTE_NO }; int want = MK[M.mk < 3 ? M.mk : 0], was = taste_mark(it.id), m = was == want ? TASTE_NONE : want; /* (the one it has: taken away) */
       sound_play(SND_TOGGLE); taste_set_mark(it.id, it.type, m); fx_start(4, taste_mark_icon(m ? m : was), m ? taste_mark_name(m) : T("Mark removed")); close(); app_refresh_boards(); break; }
+    case A_GUARD: { int nv = !guard_never(it.id); sound_play(SND_TOGGLE); guard_skip_set(it.id, it.name, nv); /* (core/guard.c keeps it in the store: this title's cards are never blurred nor taken away, or are again) */
+      fprintf(stderr, "[guard] %s — %s by hand, from its card's menu\n", it.id, nv ? "kept out of the guard" : "back in the guard");
+      fx_start(4, nv ? "eyeOff" : "eye", T(nv ? "Kept out of the guard" : "Back in the guard")); close(); app_refresh_boards(); break; }
     case A_LIB: { int in = lib_has(it.id); sound_play(SND_TOGGLE); fx_start(in ? 2 : 1, in ? "minus" : "plus", T(in ? "Removed from Library" : "Added to Library")); sb_poster_of(&it, FX.poster, sizeof FX.poster); } lib_toggle(&it); close(); app_refresh_boards(); if (SCR == SCR_DETAIL) detail_paint_lib(); break;
   }
 }
@@ -280,6 +284,11 @@ void cwmenu_show(const Item *it) {
   if (!it->ep) add(A_SIMILAR, "similar", T(SB_TASTE_MORE ? "More like this" : "Watch something similar"));
   if (!it->ep && sb_is_imdb(it->id)) add(A_REVIEWS, "reviews", T("Reviews"));
   if (SCR == SCR_HOME && home_edit_available()) add(A_EDITHOME, "pf_edit", T(home_rows_only() ? "Arrange rows" : "Home Studio")); /* (rows only, as Android TV and Samsung have it: named for what it does) */ /* Home's rows and their size (screens/homeedit.c) */
+  if (!it->ep && sb_is_imdb(it->id)) { /* the content guard (core/guard.c): this one title kept out of it, or back in it. Only
+      its pictures are ever kept back, never its words; every title kept out is listed under Settings, General, Content
+      guard, so the way back is never only here */
+    GuardConf gf; guard_conf(&gf);
+    if (gf.mode) { int nv = guard_never(it->id); add(A_GUARD, nv ? "eye" : "eyeOff", T(nv ? "Guard this title again" : "Never guard this title")); } }
   if (it->cw || it->airAt > 0) add(A_DISMISS, "close", T("Dismiss")); /* always the last: out of Continue Watching (until it is watched or marked again, or a newer episode is out) or Upcoming (until the next episode is another) */
   if (getenv("SB_SLOWLOG")) fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);
 laid:

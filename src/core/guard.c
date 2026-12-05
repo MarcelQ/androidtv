@@ -203,18 +203,100 @@ int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int ou
 #define GC_N 512
 typedef struct { char id[SB_ID]; int guarded, why, haspg; } Gc;
 static Gc GC[GC_N]; static int GCn, GCpos;
-static struct { int mode, level, cats, themes, text, why; char genres[256]; } cur; static int have;
+static struct { int mode, level, cats, themes, text, why, gs; char genres[256]; } cur; static int have;
+/* the IMDb id inside a card's id ("imdb:tt0903747", an episode "tt0903747:3:5"): the show's own, what a report exists for */
+static int guard_tt(const char *id, char *out, size_t cap) {
+  if (!id) return 0;
+  const char *p = strstr(id, "tt"); if (!p || p[2] < '0' || p[2] > '9') return 0;
+  size_t n = 2; while (n < 12 && p[n] >= '0' && p[n] <= '9') n++;
+  if (n < 8 || n >= cap) return 0;
+  memcpy(out, p, n); out[n] = 0; return 1; }
+static void gc_forget(const char *tt) { /* every card of this title: its verdict is made again */
+  for (int i = 0; i < GCn; i++) { char o[16]; if (GC[i].id[0] && guard_tt(GC[i].id, o, sizeof o) && !strcmp(o, tt)) { GC[i].id[0] = 0; GC[i].guarded = GC[i].haspg = 0; GC[i].why = GUARD_W_NONE; } } }
+
+/* ---- the reports the app has in hand (core/parental.c asks for the cards on screen). They are kept here as well as
+   on the boards, because the drawer weighs a card again every frame and comes with no report of its own: a title whose
+   report arrived after its card must be weighed with it, at Home as in a search result ---- */
+#define GP_N 128
+typedef struct { char tt[16]; ParGuide g; int have; } Gp;
+static Gp GP[GP_N]; static int GPn, GPpos;
+static Gp *gp_find(const char *tt) { for (int i = 0; i < GPn; i++) if (GP[i].tt[0] && !strcmp(GP[i].tt, tt)) return &GP[i]; return NULL; }
+static const ParGuide *guard_pg_have(const char *id) { char tt[16]; if (!guard_tt(id, tt, sizeof tt)) return NULL; const Gp *e = gp_find(tt); return e && e->have ? &e->g : NULL; }
+void guard_guide(const char *id, const ParGuide *g) {
+  char tt[16]; if (!g || !guard_tt(id, tt, sizeof tt)) return;
+  Gp *e = gp_find(tt); if (!e) { e = &GP[GPpos]; GPpos = (GPpos + 1) % GP_N; if (GPn < GP_N) GPn++; memset(e, 0, sizeof *e); snprintf(e->tt, sizeof e->tt, "%s", tt); } /* (an empty report of its own: weighed again with nothing in it, so its words and genres alone decide) */
+  e->g = *g; e->have = 1; gc_forget(tt); } /* its verdict is made again, this time with the report */
+
+/* ---- the titles kept out of the guard by hand (their card's menu says so): guardSkip, "imdb:tt..|Name" apart on
+   commas. The name rides along only so Settings can say what is kept out; nothing else reads it, and a title with a
+   comma in its name keeps its place — only the rest of its name is not shown there ---- */
+#define GS_N 40
+typedef struct { char id[SB_ID]; char nm[72]; } Gs;
+static Gs GS[GS_N]; static int GSn; static char GSR[900]; static double gsAt; static int gsGen;
+static void gr_forget(const char *id);   /* its "shown clear" is let go (with the reveal table, below) */
+static void gs_sync(void) {
+  if (gsAt && app_now() - gsAt < 0.5) return;
+  gsAt = app_now();
+  const char *s = store_get("guardSkip", ""); if (!strcmp(s, GSR)) return;
+  snprintf(GSR, sizeof GSR, "%s", s); GSn = 0;
+  const char *p = s;
+  while (*p && GSn < GS_N) {
+    while (*p == ' ' || *p == ',') p++;
+    if (!*p) break;
+    const char *e = strchr(p, ','), *end = e ? e : p + strlen(p), *bar = NULL;
+    for (const char *q = p; q < end; q++) if (*q == '|') { bar = q; break; } /* (its name ends where the next entry begins) */
+    size_t idn = (size_t)((bar ? bar : end) - p);
+    if (idn && idn < sizeof GS[0].id) { snprintf(GS[GSn].id, sizeof GS[GSn].id, "%.*s", (int)idn, p); GS[GSn].nm[0] = 0;
+      if (bar) { size_t nn = (size_t)(end - bar - 1); if (nn >= sizeof GS[0].nm) nn = sizeof GS[0].nm - 1; memcpy(GS[GSn].nm, bar + 1, nn); GS[GSn].nm[nn] = 0; }
+      GSn++; }
+    p = e ? e + 1 : end; } }
+int guard_never(const char *id) {
+  if (!id || !*id) return 0;
+  gs_sync();
+  for (int i = 0; i < GSn; i++) if (!strcmp(GS[i].id, id)) return 1;
+  char tt[16]; if (!guard_tt(id, tt, sizeof tt)) return 0;
+  for (int i = 0; i < GSn; i++) { char o[16]; if (guard_tt(GS[i].id, o, sizeof o) && !strcmp(o, tt)) return 1; } /* (its page and its cards: one title, one answer) */
+  return 0; }
+int guard_skip_save(char *out, size_t cap) { /* what is kept out, as the store holds it; how many */
+  out[0] = 0;
+  for (int i = 0; i < GSn; i++) { size_t l = strlen(out); char nm[80]; snprintf(nm, sizeof nm, "%s%s", GS[i].nm[0] ? "|" : "", GS[i].nm);
+    if (l + strlen(GS[i].id) + strlen(nm) + 2 > cap) break;
+    snprintf(out + l, cap - l, "%s%s%s", l ? "," : "", GS[i].id, nm); }
+  return GSn; }
+int guard_skip_names(char *out, size_t cap) { /* their names, for Settings: how many, those without room counted too */
+  gs_sync(); out[0] = 0;
+  for (int i = 0; i < GSn; i++) { const char *nm = GS[i].nm[0] ? GS[i].nm : GS[i].id; size_t l = strlen(out);
+    if (l + strlen(nm) + 3 > cap) break;
+    snprintf(out + l, cap - l, "%s%s", l ? ", " : "", nm); }
+  return GSn; }
+void guard_skip_set(const char *id, const char *name, int on) { /* this title out of the guard, or back in it */
+  if (!id || !*id) return;
+  gs_sync();
+  Gs keep[GS_N], add; int n = 0; memset(&add, 0, sizeof add); memset(keep, 0, sizeof keep);
+  if (on) { snprintf(add.id, sizeof add.id, "%s", id); if (name) snprintf(add.nm, sizeof add.nm, "%s", name); }
+  for (int i = 0; i < GSn && n < GS_N; i++) { char tt[16], o[16];
+    int same = !strcmp(GS[i].id, id) || (guard_tt(id, tt, sizeof tt) && guard_tt(GS[i].id, o, sizeof o) && !strcmp(tt, o));
+    if (same) { if (on && add.id[0]) { keep[n++] = add; add.id[0] = 0; } continue; } /* the one it was: its place in the list, its new name */
+    keep[n++] = GS[i]; }
+  if (on && add.id[0] && n < GS_N) keep[n++] = add;
+  GSn = 0; for (int i = 0; i < n; i++) GS[GSn++] = keep[i];
+  gsAt = 0; char s[900]; guard_skip_save(s, sizeof s); store_set("guardSkip", s); gsGen++;
+  snprintf(GSR, sizeof GSR, "%s", s); /* the store's own words, taken as they were just written */
+  if (!on) gr_forget(id); /* back into the guard: what it was shown clear once does not keep it clear now */
+  memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* every verdict is made again: one title left the guard, another came back */
 
 int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *why) {
   if (why) *why = GUARD_W_NONE;
   if (!it || !it->id[0] || !cf || !cf->mode) return 0;
+  if (guard_never(it->id)) return 0; /* the person keeps this one out of it: no card of it is ever blurred or taken away */
+  if (!pg) pg = guard_pg_have(it->id); /* the report the app already has for it: the drawer asks with nothing in hand */
   const char *gn = cf->genres ? cf->genres : ""; /* (the blocked genres are compared, never copied: a card weighed many times a frame) */
-  if (have && (cur.mode != cf->mode || cur.level != cf->level || cur.cats != cf->cats ||
-      cur.themes != cf->themes || cur.text != cf->text || cur.why != cf->why || strcmp(cur.genres, gn))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting moved: every verdict is made again */
+  if (have && (cur.mode != cf->mode || cur.level != cf->level || cur.cats != cf->cats || cur.gs != gsGen ||
+      cur.themes != cf->themes || cur.text != cf->text || cur.why != cf->why || strcmp(cur.genres, gn))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting or a kept-out title moved: every verdict is made again */
   Gc *e = NULL; for (int i = 0; i < GCn; i++) if (!strcmp(GC[i].id, it->id)) { e = &GC[i]; break; }
   if (e && (e->haspg || !pg)) { if (why) *why = e->why; return e->guarded; } /* its verdict stands: nothing copied, nothing weighed */
   have = 1; cur.mode = cf->mode; cur.level = cf->level; cur.cats = cf->cats; cur.themes = cf->themes;
-  cur.text = cf->text; cur.why = cf->why; snprintf(cur.genres, sizeof cur.genres, "%s", gn);
+  cur.text = cf->text; cur.why = cf->why; cur.gs = gsGen; snprintf(cur.genres, sizeof cur.genres, "%s", gn);
   int sc[PG_CATS], src[PG_CATS], hi = guard_scores_w(it, pg, cf, sc, src), cut = guard_cut(cur.level), w = GUARD_W_NONE;
   for (int c = 0; c < PG_CATS && hi >= cut; c++) if ((cur.cats & (1 << c)) && sc[c] >= cut) { w = src[c]; break; } /* the first category over the line names itself; a pack that got it there says its own name */
   if (!e) { e = &GC[GCpos]; GCpos = (GCpos + 1) % GC_N; if (GCn < GC_N) GCn++; snprintf(e->id, sizeof e->id, "%s", it->id); }
@@ -238,6 +320,12 @@ double guard_reveal_at(const char *id) {
   if (!id) return 0;
   for (int i = 0; i < GRn; i++) if (!strcmp(GR[i].id, id)) return GR[i].at;
   return 0; }
+
+/* one title's "shown clear" let go (it came back into the guard): its card keeps the picture back again */
+static void gr_forget(const char *id) {
+  if (!id || !*id) return;
+  char me[16], other[16]; int has = guard_tt(id, me, sizeof me);
+  for (int i = 0; i < GRn; i++) if (GR[i].id[0] && (!strcmp(GR[i].id, id) || (has && guard_tt(GR[i].id, other, sizeof other) && !strcmp(me, other)))) { GR[i].id[0] = 0; GR[i].at = 0; } }
 
 /* OK on a guarded card: the key stops there and the card is shown clear, as a hidden episode's still is on its page.
    What guarded it is logged, for this is where the person says they want the title after all */
