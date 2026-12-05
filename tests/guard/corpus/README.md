@@ -15,6 +15,7 @@ in the commit that added this file (`git log --oneline -- tests/guard/corpus`).
 | `src` | `cache`: the report came out of the app's own `files/data/cache/pg` on the TV. `catalog+report`: a Cinemeta catalog card whose report was asked from the same advisory API the app uses |
 | `name`, `genres`, `desc` | the card a person would have seen, as Cinemeta gives it — the summary is what the word packs are read over |
 | `lv` | the report's five category levels in the guard's order (sexuality, violence, profanity, drugs, frightening), 0 none, 1 mild, 2 moderate, 3 severe — the same numbers the app weighed |
+| `cert` | IMDb's own age rating for this title, read down to one estimate: `cc` the country it was taken from (the device's, then the English-speaking ones, then its neighbours), `lab` the label as written ("R", "16", "Tous publics"), `age` that label as an age, `weak` when the entry is a home-video, streaming or self-applied rating rather than the board's, `n` how many countries IMDb lists, `max` the highest age any of them wrote, `min` the lowest, and `alts` what the US and the UK said when neither of them is the estimate. Absent, or `age` -1, when no country's label could be read. |
 | `guard` | **the label**: the least strictness at which this title's art should be kept back. 0 gentle, 1 balanced, 2 strict, 3 never |
 | `why` | one line saying what the label rests on |
 
@@ -74,22 +75,50 @@ parent's own knowledge, which is exactly what an advisory-only guard cannot reac
 The empties were re-asked straight from the source when this was made: all 14 are genuinely empty there too, so the
 app's "no report at all" cohort is real and not a parse failure.
 
+## The certifications, and what they are for
+
+Every one of the 107 was also asked for IMDb's own age rating (`/titles/<tt>/certificates`, the same mirror, the same
+one-request-per-title politeness): 105 have a label this table can read a country from, and the two that do not
+(`tt41492493`, `tt49112036`) are titles IMDb lists with no certificates at all.
+
+A certification is a different kind of evidence from a report: authoritative about how grown-up a title is, and silent
+about which category that is about. It can never be a score in a column of its own — it sets confidence, it corroborates
+thin evidence, and above all it is the only thing IMDb says about a title whose Parents Guide is empty, which is 14 of
+these 107 and a large share of what a catalog really offers. So the counting run prints a **what-if** column, corpus
+side only, for the rule the guard does not implement yet: that a title nothing else speaks about is kept back when its
+certification reaches a floor — 15 (or R) at a gentle look, 13 at a balanced one, 12 at a strict one — saying how many
+cards that adds, how many of them titles with no report at all rather than ones the guard had something to say about,
+and how many of the new ones the labels call `never`, which is the cost as well as the catch.
+
+`collect.py`'s `cert_age` is deliberately the same table as `core/rating.c`'s `rating_age`, plus the few certificate-card
+labels IMDb uses that TMDB never showed that program ("Tous publics", Australia's and New Zealand's `M`, Argentina's
+`ATP`): when one table changes the other changes with it, and the certification columns of the counting run are the test
+that it did. A country that wrote several entries — "most episodes 16", "some episodes 18", an edited print, an older
+reading — is read at its **highest** age, and an entry marked self-applied, streaming, home-video, cut or edited is kept
+but marked `weak`: a suggestion rather than what the board decided.
+
 ## The advisory API, and its limits
 
-`https://api.tiffara.com/titles/<tt>/parentsGuide` is an **unofficial mirror of IMDb's Parents Guide** by a third
-party: no terms, no rate limits, no caching headers, no batch and no search. One request per title, one at a time with
-a pause, and the app caches what it gets for 30 days (3 for an empty answer) — that is what keeps it polite. It is a
-single point of dependence for the corpus's reports: if it goes away, the checked-in JSON files still stand, but new
-titles cannot be added. IMDb's own interface has no public parental-guide API and does not permit scraping at volume,
-which is the only alternative.
+`https://api.tiffara.com/titles/<tt>/parentsGuide` — and the `/titles/<tt>/certificates` the certifications come from —
+is an **unofficial mirror of IMDb** by a third party: no terms, no rate limits, no caching headers, no batch and no
+search. One request per title, one at a time with a pause, and the app caches what it gets for 30 days (3 for an empty
+answer) — that is what keeps it polite. It is a single point of dependence for both the corpus's reports and its
+certifications: **if it goes away, the checked-in JSON files still stand, but nothing new can be added** — no title, and
+no certification for one. IMDb's own interface has no public parental-guide API and does not permit scraping at volume,
+which is the only alternative. Because of that, each endpoint's path is written exactly once — `REPORT_URL` and
+`CERT_URL` in `collect.py`, `PG_URL` in `core/parental.c` — so that moving to another source is a one-line change and
+not a hunt, and the client fails soft: a certificate request that never answers means a title with no certification,
+not a crash and not a verdict.
 
 ## Regenerating
 
-Needs the TV on the network, Cinemeta and that API. It asks about 150 requests and takes a few minutes; the JSON files
-are checked in so the tests never need any of that.
+Needs the TV on the network, Cinemeta and that API. It asks about 260 requests and takes some minutes; the JSON files
+are checked in so the tests never need any of that. A title is written as soon as it is made and the files that fell
+away are only removed afterwards, so a run that dies partway keeps the corpus it had.
 
 ```
-python3 tests/guard/corpus/collect.py            # then: tests/guard/run.sh
+python3 tests/guard/corpus/collect.py                   # the whole thing, then: tests/guard/run.sh
+python3 tests/guard/corpus/collect.py --certs-only      # only adds the certification to the files as they stand
 ```
 
 ## Counting over them
@@ -108,4 +137,6 @@ genre reports itself as its category, and a word pack that reaches the line name
 first, so the tag alone would tell the story wrong. `corpus.c`'s `alone()` re-weighs the same card three times — report
 only, words only, genres only — each under its own id suffix, because the verdict cache keys on the id and a words-only
 probe would otherwise hit the very entry the pass just made. A title therefore appears under more than one column when
-more than one source could have done it on its own, and `SB_CORPUS_LIST=1` prints the same for every offender.
+more than one source could have done it on its own, and `SB_CORPUS_LIST=1` prints the same for every offender, and the
+certifications of the titles that have no report — the cohort a certification floor is meant for, and the only place
+where one could be judged before it is built.

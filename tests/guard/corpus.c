@@ -26,8 +26,16 @@ void store_set(const char *key, const char *value);
 void store_set(const char *key, const char *value) { (void)key; (void)value; }
 
 #define MAX 256
-typedef struct { Item it; int lv[PG_CATS], want; } T;   /* want: 0 gentle, 1 balanced, 2 strict, 3 never */
+typedef struct { Item it; int lv[PG_CATS], want, cert, certweak, certn; char certcc[4], certlab[16]; } T;   /* want: 0 gentle, 1 balanced, 2 strict, 3 never; cert: the age the title's own country gave it, -1 when nothing says; certn: how many countries IMDb lists at all */
 static T t[MAX]; static int n;
+
+/* what-if, and corpus-side only: the certification is not a source the guard reads yet — its client comes later, and
+   GUARD_W_CERT is only reserved. What is measured here is the policy the counting run exists to justify: that a title
+   the guard has nothing to say about is kept back when its age rating alone is grown-up enough, at a floor per
+   strictness (a gentle look wants 15 or R, a balanced one 13, a strict one 12). So the run asks, for every card it lets
+   stand today, whether that rule would have kept it back — and says how many of those the labels call never, which is
+   the honest way to see what a floor costs as well as what it catches. */
+static const int CERT_FLOOR[3] = { 15, 13, 12 };
 
 static int cmp_tt(const void *a, const void *b) { return strcmp(((const T *)a)->it.id, ((const T *)b)->it.id); }
 
@@ -54,6 +62,15 @@ static int load(const char *dir) {
     if ((v = cJSON_GetObjectItemCaseSensitive(j, "guard"))) x->want = (int)v->valueint;
     if ((v = cJSON_GetObjectItemCaseSensitive(j, "lv")) && cJSON_IsArray(v)) {
       int i = 0; for (const cJSON *c = v->child; c && i < PG_CATS; c = c->next, i++) x->lv[i] = (int)c->valueint; }
+    x->cert = -1;
+    if ((v = cJSON_GetObjectItemCaseSensitive(j, "cert")) && cJSON_IsObject(v)) {
+      const cJSON *cc = cJSON_GetObjectItemCaseSensitive(v, "cc"), *lab = cJSON_GetObjectItemCaseSensitive(v, "lab");
+      const cJSON *ag = cJSON_GetObjectItemCaseSensitive(v, "age"), *wk = cJSON_GetObjectItemCaseSensitive(v, "weak");
+      if (cJSON_IsNumber(ag)) x->cert = (int)ag->valueint;
+      if (cJSON_IsString(cc)) snprintf(x->certcc, sizeof x->certcc, "%s", cc->valuestring);
+      if (cJSON_IsString(lab)) snprintf(x->certlab, sizeof x->certlab, "%s", lab->valuestring);
+      if (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(v, "n"))) x->certn = (int)cJSON_GetObjectItemCaseSensitive(v, "n")->valueint;
+      x->certweak = cJSON_IsNumber(wk) ? (int)wk->valueint : 0; }
     cJSON_Delete(j);
   }
   closedir(d); qsort(t, (size_t)n, sizeof t[0], cmp_tt);
@@ -98,6 +115,7 @@ static void pass(const char *what, const char *genres) {
   printf("   %-9s %8s %8s %8s   wrongly guarded on: report, words, genre\n", "", "guarded", "wrong", "missed");
   for (int lv = 0; lv < 3; lv++) {
     int guarded = 0, wrong = 0, missed = 0, wrep = 0, wword = 0, wgen = 0, unk = 0, unkg = 0;
+    int cf_add = 0, cf_never = 0, cf_norep = 0, cf_thin = 0;
     for (int i = 0; i < n; i++) {
       ParGuide g; pg_of(&t[i], &g);
       GuardConf c = cf(lv, genres);
@@ -113,10 +131,16 @@ static void pass(const char *what, const char *genres) {
       }
       if (!got && want) missed++;
       if (!has_report(&t[i])) { unk++; if (got) unkg++; }
+      if (!got && t[i].cert >= CERT_FLOOR[lv]) {                  /* the certification floor, what-if: it would speak where nothing else did */
+        cf_add++; if (t[i].want == 3) cf_never++;
+        if (!has_report(&t[i])) cf_norep++; else cf_thin++; }
     }
     const char *LN[3] = { "gentle", "balanced", "strict" };
     printf("   %-9s %8d %8d %8d   %d, %d, %d\n", LN[lv], guarded, wrong, missed, wrep, wword, wgen);
     printf("             titles with no report at all: %d, of which something guarded them: %d\n", unk, unkg);
+    printf("             what-if a certification of %d or more guarded a card by itself: +%d cards kept back"
+           " (%d with no report at all, %d whose report the guard already had), of the new ones %d labelled never\n",
+      CERT_FLOOR[lv], cf_add, cf_norep, cf_thin, cf_never);
     if (getenv("SB_CORPUS_LIST")) {
       for (int i = 0; i < n; i++) {
         ParGuide g; pg_of(&t[i], &g);
@@ -146,6 +170,20 @@ int main(int argc, char **argv) {
   int rep = 0; for (int i = 0; i < n; i++) if (has_report(&t[i])) rep++;
   printf("corpus: %d titles, %d with a report, %d with none — words: %s (%d), every category on\n",
     n, rep, n - rep, assets ? "the asset's packs" : "built in", words);
+  int cc_ok = 0, cc_weak = 0; char ccs[64] = "";
+  for (int i = 0; i < n; i++) {
+    if (t[i].cert >= 0) cc_ok++;
+    if (t[i].certweak) cc_weak++;
+    if (t[i].certcc[0] && !strstr(ccs, t[i].certcc)) { if (strlen(ccs) + 4 < sizeof ccs) strcat(ccs, t[i].certcc), strcat(ccs, " "); }
+  }
+  printf("certifications stored for %d of them (an age this table can read), %d of them a home-video or self-"
+         "applied entry rather than the board's; countries used: %s\n", cc_ok, cc_weak, ccs);
+  if (getenv("SB_CORPUS_LIST")) {
+    printf("   the titles with no report, and what the certificates say about them:\n");
+    for (int i = 0; i < n; i++) if (!has_report(&t[i]))
+      printf("     %-11s %-34s %-4s %-10s %2d  (countries %2d)\n",
+        t[i].it.id, t[i].it.name, t[i].certcc, t[i].certlab, t[i].cert, t[i].certn);
+  }
   char all[128]; guard_genres_list((1 << GUARD_GENRES) - 1, all, sizeof all);
   pass("the person's own rules, no genre blocked", "");
   pass("the same, with every offered genre blocked", all);          /* what blocking the broad genres really costs */

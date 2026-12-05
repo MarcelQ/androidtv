@@ -5,6 +5,7 @@ Not run by the tests: it needs the TV on the network, Cinemeta and the advisory 
 tests/guard/corpus.c counts over; this is how they were made, so the labels can be argued with rather than trusted.
 
   python3 collect.py [--adb <path>] [--device <host:port>] [--out <dir>]
+  python3 collect.py --certs-only [--cc US]      # only adds the "cert" field to the files as they stand
 
 What it takes:
   * every parental report the app itself keeps on disk (files/data/cache/pg/<tt>), read through run-as — the levels
@@ -13,7 +14,11 @@ What it takes:
     only mild — that is what the strict cut turns on — and a spread of the moderate and severe ones);
   * a slice of Cinemeta's own top catalogs (six cards per genre over seven genres): their name, summary and genres
     are what the theme word packs are weighed over, and their report is asked from the same advisory API the app
-    uses, with the same plurality rule.
+    uses, with the same plurality rule;
+  * IMDb's own certification list for every one of them (/titles/<tt>/certificates): what the several dozen countries
+    that reviewed this title said they would let a child watch. It names no category, so it is stored as one
+    conservative local estimate for the country the device is set to, plus what it is elsewhere — the guard's rule for
+    a title it has no report for at all, which is the certification's only real job.
 Then every title gets Cinemeta's card (name, genres, summary: what a person would have seen) and a label from the
 rule in README.md. Run the counting over them with: tests/guard/run.sh
 """
@@ -23,6 +28,11 @@ from concurrent.futures import ThreadPoolExecutor
 CATS = 5                                  # the guard's category order: sexuality, violence, profanity, drugs, frightening
 GENRES = ["Family", "Animation", "Comedy", "Drama", "Crime", "Documentary", "Horror"]
 PKG = "app.stremioorigin.tv"
+
+# the two paths this file asks, each written once so that a source swap is a one-line change and not a hunt
+API = "https://api.tiffara.com"            # an unofficial mirror of IMDb's Parents Guide: see README.md for its limits
+REPORT_URL = API + "/titles/%s/parentsGuide"
+CERT_URL = API + "/titles/%s/certificates"
 
 def pull_cache(adb, device):
     """every report the app keeps: "<tt> <unix> <n> <cat> <lvl> ..." a line each"""
@@ -39,6 +49,16 @@ def pull_cache(adb, device):
             if 0 <= c < CATS: lv[c] = l
         out[p[0]] = lv
     return out
+
+def device_cc(adb, device):
+    """the country the device is set to, as the app will read it from its locale; "US" when the device is not there"""
+    try:
+        loc = subprocess.run([adb, "-s", device, "shell", "getprop", "ro.product.locale"], capture_output=True, timeout=20)
+        s = loc.stdout.decode("utf-8", "replace").strip()
+        if "-" in s: return s.split("-")[-1][:2].upper()
+    except Exception:
+        pass
+    return "US"
 
 def get(url, tries=3):
     for a in range(tries):
@@ -60,7 +80,7 @@ def api_report(tt):
     """the report for a catalog card, weighed as core/parental.c weighs it: the level most voted for, unless
        "none" has as many votes; the API is an unofficial mirror of IMDb's Parents Guide and says so in README.
        None when the request never answered, which is not the same thing as an empty answer"""
-    o = get("https://api.tiffara.com/titles/%s/parentsGuide" % tt)
+    o = get(REPORT_URL % tt)
     if o is None: return None
     idx = {"SEXUAL_CONTENT": 0, "VIOLENCE": 1, "PROFANITY": 2, "ALCOHOL_DRUGS": 3, "FRIGHTENING_INTENSE_SCENES": 4}
     LV = {"none": 0, "mild": 1, "moderate": 2, "severe": 3}
@@ -75,6 +95,78 @@ def api_report(tt):
             elif best is None or v > best[1]: best = (l, v)
         if best and best[1] > none: lv[i] = best[0]
     return lv
+
+# ---- certifications: the same label-to-age reading core/rating.c uses, copied here so the corpus and the app cannot
+# drift apart in silence (when rating.c's table changes, this one changes with it — the corpus's cert numbers are the
+# test that they did). What rating.c has never seen are the labels IMDb's certificate cards use and TMDB's do not,
+# and only the ones whose meaning is not in doubt; anything else stays unknown rather than guessed.
+AGE_LABEL = {"G": 0, "TV-G": 0, "TV-Y": 0, "U": 0, "L": 0, "AL": 0, "TP": 0, "A": 0, "T": 0, "KN": 0, "S": 0,
+             "PG": 7, "TV-PG": 7, "TV-Y7": 7, "TV-Y7-FV": 7, "PG-13": 13, "TV-14": 13, "12A": 12, "R": 16,
+             "NC-17": 18, "TV-MA": 18, "X": 18}
+AGE_BY_CC = {("AU", "M"): 15, ("NZ", "M"): 16, ("AR", "ATP"): 0, ("PE", "APT"): 0, ("SE", "BTL"): 0,
+             ("MX", "AA"): 0, ("FR", "TOUS PUBLICS"): 0, ("BR", "LIVRE"): 0}
+# an entry that was not the country's own theatre rating: a home-video or streaming rating, a self-assessment, an
+# edited or cut print, an older reading of the same film. Worth knowing about, and weaker than what the board decided
+WEAK = ("self-rating", "self-applied", "self applied", "netflix", "amazon", "google play", "prime video", "lsv",
+        "suggestion", "video rating", "video", "dvd", "bluray", "blu-ray", "vhs", "cut", "re-rating", "new rating",
+        "old rating", "edited", "tv rating", "streaming")
+CERT_CC = ["US", "GB", "IE", "CA", "AU", "NZ", "DE", "FR", "SE", "NO", "DK", "FI", "NL", "PT", "ES", "IT", "BR", "AR"]
+
+def cert_age(cc, lab):
+    """a certification as an age, exactly as core/rating.c reads one: digits as they are, letters by what they mean
+       in their country, a number inside the label when that is all it holds; -1 when nothing says"""
+    s = (lab or "").strip()
+    if not s: return -1
+    if re.fullmatch(r"\d+", s): return int(s)
+    u = s.upper()
+    if u == "ALL": return 0
+    if (cc.upper(), u) in AGE_BY_CC: return AGE_BY_CC[(cc.upper(), u)]
+    if u in AGE_LABEL: return AGE_LABEL[u]
+    m = re.search(r"\d+", s)
+    if m:
+        n = int(m.group(0))
+        if 0 < n <= 21: return n
+    return -1
+
+def api_cert(tt, cc):
+    """IMDb's certification list for a title, read down to the one estimate a guard can use: the age the country the
+       device is set to gave it (then the countries nearest its language, then the theatre's own), taking the highest
+       age a country wrote down when it gave several — "most episodes 16" and "some episodes 18" is a title you should
+       assume is an 18. None when the request never answered, which is not the same as a title with no certificates."""
+    o = get(CERT_URL % tt)
+    if o is None: return None
+    ent = []
+    for c in o.get("certificates") or []:
+        cc2 = ((c.get("country") or {}).get("code") or "").upper()
+        lab = (c.get("rating") or "").strip()
+        at = " ".join(a.lower() for a in (c.get("attributes") or []))
+        if not cc2 or not lab: continue
+        ent.append((cc2, lab, cert_age(cc2, lab), 1 if any(w in at for w in WEAK) else 0))
+    if not ent: return {"cc": "", "lab": "", "age": -1, "weak": 0, "n": 0, "max": -1, "min": -1, "alts": []}
+    def best(c2):                                   # the surest entry of one country: its own board's, and the highest age
+        cand = [e for e in ent if e[0] == c2]
+        strong = [e for e in cand if not e[3]] or cand
+        known = [e for e in strong if e[2] >= 0]
+        if not known: return None
+        return max(known, key=lambda e: e[2])
+    want = [cc.upper()] + [c for c in CERT_CC if c != cc.upper()]
+    pick, pcc = None, ""
+    for c2 in want:
+        p = best(c2)
+        if p: pick, pcc = p, c2; break
+    if not pick:                                    # nothing any of those countries settled: the highest age anywhere
+        known = [e for e in ent if e[2] >= 0 and not e[3]] or [e for e in ent if e[2] >= 0]
+        if known: pick = max(known, key=lambda e: e[2]); pcc = pick[0]
+    strong = [e[2] for e in ent if not e[3] and e[2] >= 0]
+    allk = [e[2] for e in ent if e[2] >= 0]
+    alts = []
+    for c2 in ("US", "GB"):
+        if c2 == pcc: continue
+        p = best(c2)
+        if p: alts.append([p[0], p[1], p[2]])
+    return {"cc": pcc, "lab": pick[1], "age": pick[2], "weak": pick[3], "n": len(ent),
+            "max": max(strong) if strong else (max(allk) if allk else -1),
+            "min": min(allk) if allk else -1, "alts": alts}
 
 def spread(xs, n):
     return xs[::max(1, len(xs) // n)][:n] if xs else []
@@ -104,12 +196,47 @@ OVERRIDE = {
   "tt2926988": (1, "Blue Is the Warmest Colour: its sexuality runs long and explicit; a balanced look keeps it"),
 }
 
+def write(out, rec):
+    with open(os.path.join(out, rec["tt"] + ".json"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+def certs_for(out, tts, cc, adb=None, device=None):
+    """the certification estimate for each title, asked one at a time with a pause; the files stand when it fails"""
+    got = unk = miss = 0
+    for i, tt in enumerate(tts):
+        p = os.path.join(out, tt + ".json")
+        if not os.path.isfile(p): continue
+        with open(p, encoding="utf-8") as f: rec = json.load(f)
+        if rec.get("cert"): got += 1; continue                      # already there: this run does not re-ask
+        c = api_cert(tt, cc)
+        if c is None: time.sleep(1.5); c = api_cert(tt, cc)         # a lost request is not an empty answer
+        if c is None:
+            miss += 1; print("  the certificate request did not answer for", tt)
+        else:
+            rec["cert"] = c; write(out, rec)
+            if c["age"] >= 0: got += 1
+            else: unk += 1
+        if i < len(tts) - 1: time.sleep(0.25)
+    print("certificates for the country the device reads (%s): %d with an age, %d with certificates this table cannot "
+          "read, %d the API would not answer for" % (cc, got, unk, miss))
+    return got, unk, miss
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--adb", default=r"C:\Users\Marcel\AppData\Local\Android\Sdk\platform-tools\adb.exe")
     ap.add_argument("--device", default="192.168.5.136:5555")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--cc", default=None, help="the country to read the certification for (default: the device's)")
+    ap.add_argument("--certs-only", action="store_true", help="only add the cert field to the files as they stand")
     a = ap.parse_args()
+    if not os.path.isdir(a.out): os.makedirs(a.out)
+
+    if a.certs_only:
+        tts = sorted(f[:-5] for f in os.listdir(a.out) if re.match(r"^tt\d{6,}\.json$", f))
+        cc = (a.cc or device_cc(a.adb, a.device)).upper()
+        print("adding the certification to %d titles as they stand (no report, no card is re-asked)" % len(tts))
+        certs_for(a.out, tts, cc)
+        return 0
 
     cache = pull_cache(a.adb, a.device)
     if not cache: print("nothing read from the device: is it on the network and the app's data readable?"); return 1
@@ -153,9 +280,6 @@ def main():
         time.sleep(0.3)
     print("the %d titles the app has an empty answer for: the API calls %d of them empty too" % (len(g["none"]), empt))
 
-    if not os.path.isdir(a.out): os.makedirs(a.out)
-    for f in os.listdir(a.out):
-        if f.endswith(".json"): os.remove(os.path.join(a.out, f))
     rows = []
     for tt, (lv, src) in sorted(uniq.items()):
         if lv is None: lv = rep.get(tt) or []
@@ -165,10 +289,16 @@ def main():
         rec = {"tt": tt, "src": src, "name": m.get("name", ""), "genres": m.get("genres", ""),
                "desc": m.get("desc", ""), "lv": lv, "guard": lb, "why": why}
         rows.append(rec)
-        with open(os.path.join(a.out, tt + ".json"), "w", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
+        write(a.out, rec)                                            # written first, so a failed run keeps its data
+    for f in os.listdir(a.out):                                     # only now are the titles that fell away removed
+        if re.match(r"^tt\d{6,}\.json$", f) and f[:-5] not in uniq: os.remove(os.path.join(a.out, f))
+    cc = (a.cc or device_cc(a.adb, a.device)).upper()
+    certs_for(a.out, sorted(uniq), cc)
     by = {}
-    for r in rows: by.setdefault(r["guard"], []).append(r)
+    for f in sorted(os.listdir(a.out)):
+        if not re.match(r"^tt\d{6,}\.json$", f): continue
+        with open(os.path.join(a.out, f), encoding="utf-8") as fh: r = json.load(fh)
+        by.setdefault(r["guard"], []).append(r)
     print("labels: " + ", ".join("%s %d" % (["gentle", "balanced", "strict", "never"][k], len(v)) for k, v in sorted(by.items())))
     print("written:", len(rows), "into", a.out)
     return 0
