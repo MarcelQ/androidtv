@@ -21,6 +21,10 @@ void profmask_free(PmTable *t);                            /* the cached tables 
 int profmask_count(PmTable *t);                            /* how many patterns a table holds (the tests', the logs') */
 /* does this line hold a rude word */
 int profmask_line(PmTable *t, const char *line);
+/* the rude words of the line with their place: up to max of them, the k-th at bytes b[k]..e[k]
+   (end one past its last byte); says how many it kept, never more than max. The player places
+   each word's hush inside its line's time by that byte place */
+int profmask_words(PmTable *t, const char *line, int b[], int e[], int max);
 /* every rude word in the line put over with stars, in place (a word's bytes each become a star);
    says how many words were hidden (0: the line untouched) */
 int profmask_redact(PmTable *t, char *line);

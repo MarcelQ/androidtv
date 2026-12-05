@@ -130,20 +130,24 @@ static int match_at(const char *pat, const Ch *cx, int nc, int i, int *e) {
   *e = j; return 1;
 }
 static Ch pmCh[2048];                                        /* the line being looked at: the main thread only (the app draws and scans on it) */
-static int pm_scan_line(PmTable *t, const char *line, int redact) {
+static int pm_scan_line(PmTable *t, const char *line, int redact, int *bs, int *be, int max) {
   if (!t || !t->n || !line || !*line) return 0;
   int nc = fold_utf8(line, pmCh, (int)(sizeof pmCh / sizeof *pmCh)), hits = 0;
   for (int i = 0; i < nc; i++) {
     if (!is_letter(pmCh[i].c) && !is_censor(pmCh[i].c)) continue; /* every pattern starts with a letter */
     for (int p = 0; p < t->n; p++) { int e;
       if (match_at(t->p[p], pmCh, nc, i, &e)) { hits++;
+        if (bs && hits <= max) { bs[hits - 1] = pmCh[i].b; be[hits - 1] = pmCh[e - 1].b + pmCh[e - 1].len; }
         if (redact) for (int k = i; k < e; k++) memset((char *)line + pmCh[k].b, '*', (size_t)pmCh[k].len);
         i = e - 1; break; } }
   }
   return hits;
 }
-int profmask_line(PmTable *t, const char *line) { return pm_scan_line(t, line, 0); }
-int profmask_redact(PmTable *t, char *line) { return pm_scan_line(t, line, 1); }
+int profmask_line(PmTable *t, const char *line) { return pm_scan_line(t, line, 0, NULL, NULL, 0); }
+int profmask_redact(PmTable *t, char *line) { return pm_scan_line(t, line, 1, NULL, NULL, 0); }
+int profmask_words(PmTable *t, const char *line, int b[], int e[], int max) {
+  if (!b || !e || max <= 0) return 0;
+  int n = pm_scan_line(t, line, 0, b, e, max); return n > max ? max : n; }
 
 int profmask_add(double w[][2], int n, double s, double e, double capSec, int max, int *full) {
   if (!(e > s) || (full && *full)) return n;

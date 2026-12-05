@@ -55,6 +55,19 @@ int main(void) {
   CHECK(profmask_redact(EN, "cocktail") == 0);
   { char b[16]; snprintf(b, sizeof b, "%s", "fùck"); CHECK(profmask_redact(EN, b) == 1); CHECK(!strcmp(b, "*****")); } /* the accent's two bytes become two stars */
 
+  /* --- the rude words and their place (the hush sits where the word sits in its line) --- */
+  { int b[8], e[8];
+    int n = profmask_words(EN, "What the fuck was that?", b, e, 8);
+    CHECK(n == 1 && b[0] == 9 && e[0] == 13);                                  /* the f at byte 9, one past its k at 13 */
+    n = profmask_words(EN, "shit at the start, and SHITTY at the end", b, e, 8);
+    CHECK(n == 2 && b[0] == 0 && e[0] == 4 && b[1] == 23 && e[1] == 29);
+    CHECK(profmask_words(EN, "classy bass", b, e, 8) == 0);                    /* not one word of it */
+    n = profmask_words(EN, "a fùck", b, e, 8); CHECK(n == 1 && b[0] == 2 && e[0] == 7); /* the two accent bytes sit inside */
+    n = profmask_words(EN, "you motherfucking bastard", b, e, 8);
+    CHECK(n == 2 && b[1] == 18 && e[1] == 25);
+    n = profmask_words(EN, "fuck shit bitch cunt", b, e, 2);
+    CHECK(n == 2 && b[0] == 0 && b[1] == 5); }                                 /* over max: the first max kept */
+
   /* --- the hush windows --- */
   static double w[16][2]; int n = 0, full = 0;
   n = profmask_add(w, n, 10, 12, 4, 16, &full);      /* one word */
