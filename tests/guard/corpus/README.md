@@ -92,6 +92,23 @@ certification reaches a floor — 15 (or R) at a gentle look, 13 at a balanced o
 cards that adds, how many of them titles with no report at all rather than ones the guard had something to say about,
 and how many of the new ones the labels call `never`, which is the cost as well as the catch.
 
+Where both sources speak — 93 titles have a report, 105 a certificate — they fall out like this, over the strongest level
+the report settled on against the age the title's own country wrote:
+
+| the report's strongest level | 0-7 | 12 | 13 | 15-16 | 17 or more |
+|---|---|---|---|---|---|
+| no level at all | 4 | 0 | 3 | 2 | 3 |
+| mild | 22 | 0 | 9 | 3 | 2 |
+| moderate | 3 | 0 | 16 | 6 | 4 |
+| severe | 0 | 1 | 1 | 20 | 6 |
+
+That table is the whole argument about what a certificate may do. A severe report sits at 15 or over 26 times out of 28 and
+never at 7 or under: a grown-up certificate corroborates a report, and a certificate of that size is allowed to lift one to
+settled. A certificate of 7 or under is the opposite signal: 25 of its 29 titles have a report of mild or moderate — the
+crowd calling a children's film mild — and those are most of what the strict pass blurs today. A certificate of 13 is no
+signal at all (22 mild, 16 moderate, 3 nothing), so it must not be read as reassurance. **There is not one certification
+threshold but three**: 15 or over corroborates, 7 or under contradicts, and in between it says nothing about any category.
+
 `collect.py`'s `cert_age` is deliberately the same table as `core/rating.c`'s `rating_age`, plus the few certificate-card
 labels IMDb uses that TMDB never showed that program ("Tous publics", Australia's and New Zealand's `M`, Argentina's
 `ATP`): when one table changes the other changes with it, and the certification columns of the counting run are the test
@@ -121,12 +138,29 @@ fall out as 51 thin, 122 sound, 163 settled. And 29 of those 163 settled categor
 `never`: a crowd agreeing loudly is not the same as a crowd agreeing about the right thing, which is why counts may set how
 much weight a report carries and never what the picture rule is.
 
-Four of the 14 titles the app calls "no report at all" do have voting: The Grinch (612 votes), A Dog's Perfect Christmas
-(59) and The Magic Faraway Tree (27) name every category and are voted **`none` in all of them**, and two more name every
-category with nobody having voted. An answer that was voted empty is not the same as an answer that was never written: it is
-IMDb's own voters saying there is nothing to see. That distinction matters exactly where the certification floor wants to
-act — three of the six no-report titles that a balanced floor would hide are of this kind — and the counting run prints it
-so the rule for unknown titles can be argued with numbers rather than with the emptiness of a page.
+**The sentences are not always about the title they are filed under, and that is measurable.** 9 of the 107 carry a
+sentence that speaks of a season or an episode. Four of those are series, where that is normal. The other five are films,
+where it cannot be: *25th Hour*'s Nudity notes are Attack on Titan's ("Season 2 episode 29 — Ymir asks Reiner…"), *Manoos*
+carries Dexter's ("In season 2 episode 2 Dexter goes inside a…"), and *New Year's Concert 2006*, *Basquiat* and
+*VisionQuest* carry notes from somebody else's episodes. The **votes** under those headings are the title's own (25th Hour's
+vote counts line up with its certificate), so the mistake is in the review text only — but a sentence that describes another
+title's fourth season is exactly the kind of evidence that blurs the wrong poster. It is measured here because it is the
+reason the sentences are kept, shown and logged and not weighed against the picture by default (core/guard.h,
+`GuardConf.gtext`); the weighing pass is still printed, and it costs cards and catches none: +5 wrongly guarded and nothing
+newly caught at a gentle look, +4 and +4 at a balanced one, nothing at all at a strict one, and nothing missed anywhere.
+
+The 14 titles the app calls "no report at all" are two different facts, and the app keeps the difference (`ParGuide.named`;
+the counting run prints it). **Nine** have an answer that names no category at all. **Five** name all five and settle none
+of them: three of those are voted **`none` in every category** — The Grinch (612 votes), A Dog's Perfect Christmas (59) and
+The Magic Faraway Tree (27) — which is IMDb's own voters saying there is nothing to see; the other two name every category
+with nobody having voted once (Being Heumann, The Man with the Bag: 10 categories in all with no vote behind them), which is
+a page nobody has written yet. The first kind is evidence of innocence, the second is only silence, and a rule for titles
+nobody knows anything about has to know which of the two it is acting on. A balanced floor of 13 would keep back 8 of these
+14: six that name nothing at all (Almost Family, Through Central Africa, Cruzados, Internal Combustion, Taken: Natalee
+Holloway, One Hour Less), one that was voted empty in every category (A Dog's Perfect Christmas at TV-14) and one that was
+never voted (Being Heumann at R) — and every one of the eight is a title the labels call `never`, because the labels were
+written from the same emptiness the floor is meant to look past. That is why the certification's value cannot be judged with these labels: it is measured by coverage of
+the unknown, not by this corpus's agreement, and it is said plainly wherever the rule is written.
 
 ## The advisory API, and its limits
 

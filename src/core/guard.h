@@ -1,9 +1,9 @@
 /* The content guard: the rules that blur or hide a title's card on the Home, Discover and search
-   boards. Not just the age rating: the parental guide's five categories (core/parental.c), the theme
-   word packs read over a title's name and summary (assets/guard_themes.json), and whole genres the
-   user keeps away from. What each category stands on is weighed as evidence, never as a sum: the
-   strongest source says the most, a weak one only corroborates, and a thin source on its own — one
-   word dropped in a blurb, or a genre the person blocks — carries no verdict at all. The packs guard
+   boards. Not just the age rating: the parental guide's five categories and the sentences its own writers put under
+   each of them (core/parental.c), the theme word packs read over a title's name and summary
+   (assets/guard_themes.json), and whole genres the user keeps away from. What each category stands on is weighed as
+   evidence, never as a sum: the strongest source says the most, a weak one only corroborates, and a thin source on its
+   own — one word dropped in a blurb, or a genre the person blocks — carries no verdict at all. The packs guard
    in one parental category each; a category guards when its score reaches the strictness' cut.
    Verdicts are kept per title id (the boards re-render constantly); a changed setting drops them. */
 #ifndef SB_GUARD_H
@@ -44,6 +44,7 @@ typedef struct {
   int themes;                                         /* a bit per GT_*: the packs the scan looks for */
   const char *genres;                                 /* blocked genres, comma-separated ("Horror,True crime"); NULL/"" none */
   int text;                                           /* 0: the packs' words are not read (ratings and genres only) */
+  int gtext;                                          /* 0: the parental guide's own sentences are kept for the person to read, not weighed against the picture. 1: they are read, in the category they were written for, by the same packs. Measured off, and the number is in tests/guard/corpus.c: weighed as severity they guard only cards the labels want clear — +5 wrongly guarded and nothing caught at a gentle look, +4 at a balanced one, nothing at all at a strict one — and among them the family titles a balanced look is trusted to leave alone. A person who wants IMDb's own notes weighed can have that row; nothing offers it yet. */
   int why;                                            /* keep the reason's category (the card's tag) */
 } GuardConf;
 int guard_cut(int level);                             /* a category guards at this score (gentle 3, balanced 2, strict 1) */
@@ -64,6 +65,7 @@ static inline void guard_conf(GuardConf *g) {
   b = guard_list(store_get("guardThemes", NULL), GUARD_THEMES); g->themes = b >= 0 ? b : guard_def_themes(g->level);
   g->genres = store_get("guardGenres", "");
   const char *t = store_get("guardText", NULL); g->text = t ? strcmp(t, "false") : guard_def_text(g->level);
+  g->gtext = 0;                                       /* the guide's sentences are kept and shown, not weighed: measured off (GuardConf.gtext says what it costs, and tests/guard/corpus.c prints it) */
   g->why = strcmp(store_get("guardWhy", "true"), "false") != 0;
 }
 
@@ -99,6 +101,7 @@ void guard_init(const char *assetDir);
 #define GUARD_W_CAT(c) (c)                          /* 0..PG_CATS-1: the guide's level or a kept-away genre in that category */
 #define GUARD_W_THEME(t) (PG_CATS + (t))            /* the words of theme pack t */
 #define GUARD_W_CERT (PG_CATS + GUARD_THEMES)       /* (reserved, nothing says it yet) the title's certification: it names how grown-up a title is, never one category, so it lifts confidence and the titles with no report at all */
+#define GUARD_W_GTEXT(c) (PG_CATS + GUARD_THEMES + 1 + (c)) /* the sentences the guide wrote under category c, read as words about that category: the tag says the category's own name, because that is the heading they stand under */
 #define GUARD_W_NONE (-1)
 const char *guard_why_name(int w);                  /* English label (the drawer wraps it in T()); "" when unknown */
 

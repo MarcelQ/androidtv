@@ -15,6 +15,8 @@ const char *store_get(const char *key, const char *def);
 const char *store_get(const char *key, const char *def) { (void)key; return def; }
 void store_set(const char *key, const char *value);
 void store_set(const char *key, const char *value) { (void)key; (void)value; }
+const char *parental_text(const char *id, int cat);
+const char *parental_text(const char *id, int cat) { (void)id; (void)cat; return ""; }   /* no report in hand in this test: only the asset's words are weighed */
 
 static int ids;
 static Item mk(const char *name, const char *desc) {

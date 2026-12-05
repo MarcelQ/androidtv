@@ -31,6 +31,14 @@ typedef struct { Item it; int lv[PG_CATS], want, cert, certweak, certn; char cer
 static T t[MAX]; static int n;
 static char senta[MAX][PG_CATS][820]; static int sentBytes;   /* collect.py keeps at most 1500 bytes of them per title */
 
+/* the guide's own sentences, as core/parental.c hands them to the guard: looked up by the IMDb id in the card's id. The
+   corpus's ids are bare tts and a probe's id is one with a suffix on it (the verdict cache keys on the id), so the title
+   is the one whose id the probe's begins with. */
+const char *parental_text(const char *id, int cat) {
+  if (cat < 0 || cat >= PG_CATS || !id) return "";
+  for (int i = 0; i < n; i++) { size_t l = strlen(t[i].it.id); if (l > 2 && !strncmp(id, t[i].it.id, l)) return t[i].pgt[cat]; }
+  return ""; }
+
 /* what-if, and corpus-side only: the certification is not a source the guard reads yet — its client comes later, and
    GUARD_W_CERT is only reserved. What is measured here is the policy the counting run exists to justify: that a title
    the guard has nothing to say about is kept back when its age rating alone is grown-up enough, at a floor per
@@ -106,43 +114,81 @@ static int load(const char *dir) {
 
 /* the rules as the app reads them at that strictness: every category on, that level's own packs, its words read, and
    the genres either nothing blocked (a parent who named none) or all six offered (what they get when they block the
-   broad ones: Horror, True crime, Crime, War, Erotic, Anime) */
+   broad ones: Horror, True crime, Crime, War, Erotic, Anime). wt_on stands in for GuardConf.gtext: the counting run's
+   extra pass asks what weighing IMDb's own sentences as severity would be worth, which the app does not do — the number
+   that question answered is written in core/guard.h, and it is why there is no row for it yet */
+static int wt_on;
 static GuardConf cf(int level, const char *genres) {
   GuardConf c; memset(&c, 0, sizeof c);
   c.mode = 1; c.level = level; c.cats = guard_def_cats(level); c.themes = guard_def_themes(level);
-  c.text = guard_def_text(level); c.why = 1; c.genres = genres; return c; }
+  c.text = guard_def_text(level); c.gtext = wt_on; c.why = 1; c.genres = genres; return c; }
 
 static int has_report(const T *x) { for (int c = 0; c < PG_CATS; c++) if (x->lv[c]) return 1; return 0; }
 
+/* the report exactly as core/parental.c would hand it over: the levels it settled on, the counts behind them, and which
+   categories its answer named at all (which is not the same fact as a page nobody wrote) */
 static void pg_of(const T *x, ParGuide *g) {
   memset(g, 0, sizeof *g);
+  for (int c = 0; c < PG_CATS; c++) {
+    if (x->haspv[c]) g->named |= 1 << c;
+    for (int l = 0; l < PG_VOTES; l++) g->vote[c][l] = x->pgv[c][l]; }
   for (int c = 0; c < PG_CATS; c++) if (x->lv[c]) { g->cat[g->n] = c; g->lvl[g->n++] = x->lv[c]; } }
 
-/* one source on its own, everything else asleep: what a report alone, the words alone or the blocked genres alone
-   would do with this card. The reason the guard names cannot tell these apart (a blocked genre reports itself as its
-   category, and a pack that reaches the line names itself over a report that was there first), so the mistakes are
-   attributed by asking each source alone rather than by reading the tag. Each probe is weighed under its own id: the
-   verdict cache keys on the id, and a words-only probe in the pass that blocks no genre is otherwise the very config
-   the pass itself just weighed, cache entry and all */
+/* the same report with the categories its own voters settled on fewer than ten votes taken out of it: the what-if the
+   counting run prints for the rule guard.c refuses to apply on its own. guard.c keeps a report at sound evidence whatever
+   its count says, because a title whose only other source is one word in a blurb would otherwise stand clear at the
+   gentle look; over this corpus, that is what refusing would cost — measured rather than assumed, and the number P5's cut
+   of the level rule is argued with. */
+static int pg_thin_out(const T *x, ParGuide *g) {
+  pg_of(x, g);
+  ParGuide keep; memset(&keep, 0, sizeof keep);
+  for (int i = 0; i < g->n; i++) if (parental_conf(g, g->cat[i]) != PG_CONF_THIN) {
+    keep.cat[keep.n] = g->cat[i]; keep.lvl[keep.n] = g->lvl[i]; keep.n++; }
+  int dropped = g->n - keep.n; keep.named = g->named;
+  for (int c = 0; c < PG_CATS; c++) for (int l = 0; l < PG_VOTES; l++) keep.vote[c][l] = g->vote[c][l];
+  *g = keep; return dropped; }
+
+/* one source on its own, everything else asleep: what the report's levels alone, the card's own words alone, or the
+   blocked genres alone would do with this card. The reason the guard names cannot tell these apart (a blocked genre
+   reports itself as its category, and a source that reaches the line names itself over one that was there first), so the
+   mistakes are attributed by asking each source alone rather than by reading the tag. The guide's sentences are never
+   weighed in these probes: they are only ever read where the report already put a level, so the fair question about them
+   is a different one (sent_carry below). Each probe is weighed under its own id: the verdict cache keys on the id, and a
+   probe in the pass that blocks no genre is otherwise the very config the pass itself just weighed, cache entry and all */
 static int alone(const T *x, int lvl, const char *genres, int useR, int useW, int useG, const char **who) {
   ParGuide g; pg_of(x, &g);
   GuardConf c = cf(lvl, useG ? genres : "");
   if (!useW) c.text = 0;
+  c.gtext = 0;
   const ParGuide *pg = useR && g.n ? &g : NULL;
   Item q; memcpy(&q, &x->it, sizeof q);
-  size_t l = strlen(q.id); if (l + 2 < sizeof q.id) { q.id[l] = (char)('r' + useG * 2 + useW); q.id[l + 1] = 0; }
+  size_t l = strlen(q.id);
+  if (l + 3 < sizeof q.id) { q.id[l] = 'p'; q.id[l + 1] = (char)('0' + useR + useW * 2 + useG * 4); q.id[l + 2] = 0; }
   int w = GUARD_W_NONE, v = guard_check(&q, pg, &c, &w);
-  if (who) *who = v ? (useR ? "the report" : useW ? guard_why_name(w) : "the genre") : "";
-  return v;
-}
+  if (who) *who = !v ? "" : useR ? "the report" : useW ? guard_why_name(w) : "the genre";
+  return v; }
+
+/* the guide's sentences, taken away from an otherwise whole set of rules: 1 when the card guards with them and stands
+   clear without them, which is the only fair way to count a source that never guards on its own. Nothing is counted in a
+   pass that does not weigh them at all (wt_on), which is the pass the app runs */
+static int sent_carry(const T *x, int lvl, const char *genres) {
+  if (!wt_on) return 0;
+  GuardConf c = cf(lvl, genres); c.gtext = 0;
+  ParGuide g; pg_of(x, &g);
+  Item q; memcpy(&q, &x->it, sizeof q);
+  size_t l = strlen(q.id);
+  if (l + 2 < sizeof q.id) { q.id[l] = 'x'; q.id[l + 1] = 0; }
+  return !guard_check(&q, g.n ? &g : NULL, &c, NULL); }
 
 /* one pass: how the guard's verdicts compare with the labels, and for the mistakes which sources could have said so */
 static void pass(const char *what, const char *genres) {
   printf("== %s\n", what);
-  printf("   %-9s %8s %8s %8s   wrongly guarded on: report, words, genre\n", "", "guarded", "wrong", "missed");
+  printf("   %-9s %8s %8s %8s   wrongly guarded on: report alone / its sentences carried it / words alone / genre\n",
+    "", "guarded", "wrong", "missed");
   for (int lv = 0; lv < 3; lv++) {
-    int guarded = 0, wrong = 0, missed = 0, wrep = 0, wword = 0, wgen = 0, unk = 0, unkg = 0;
+    int guarded = 0, wrong = 0, missed = 0, wrep = 0, wtxt = 0, wword = 0, wgen = 0, unk = 0, unkg = 0;
     int cf_add = 0, cf_never = 0, cf_norep = 0, cf_thin = 0;
+    int lostn = 0, lostw = 0;
     for (int i = 0; i < n; i++) {
       ParGuide g; pg_of(&t[i], &g);
       GuardConf c = cf(lv, genres);
@@ -155,16 +201,24 @@ static void pass(const char *what, const char *genres) {
         if (alone(&t[i], lv, genres, 1, 0, 0, NULL)) wrep++;
         if (alone(&t[i], lv, genres, 0, 1, 0, NULL)) wword++;
         if (genres && *genres && alone(&t[i], lv, genres, 0, 0, 1, NULL)) wgen++;
-      }
+        if (sent_carry(&t[i], lv, genres)) wtxt++; }
       if (!got && want) missed++;
       if (!has_report(&t[i])) { unk++; if (got) unkg++; }
       if (!got && t[i].cert >= CERT_FLOOR[lv]) {                  /* the certification floor, what-if: it would speak where nothing else did */
         cf_add++; if (t[i].want == 3) cf_never++;
         if (!has_report(&t[i])) cf_norep++; else cf_thin++; }
+      if (got) {                                                  /* and the counts, what-if they were allowed to weaken a report */
+        ParGuide tg; if (pg_thin_out(&t[i], &tg)) {
+          Item q; memcpy(&q, &t[i].it, sizeof q);
+          size_t l = strlen(q.id); if (l + 2 < sizeof q.id) { q.id[l] = 't'; q.id[l + 1] = 0; }
+          if (!guard_check(&q, tg.n ? &tg : NULL, &c, NULL)) { lostn++; if (want) lostw++; } } }
     }
     const char *LN[3] = { "gentle", "balanced", "strict" };
-    printf("   %-9s %8d %8d %8d   %d, %d, %d\n", LN[lv], guarded, wrong, missed, wrep, wword, wgen);
+    printf("   %-9s %8d %8d %8d   %d, %d, %d, %d\n", LN[lv], guarded, wrong, missed, wrep, wtxt, wword, wgen);
     printf("             titles with no report at all: %d, of which something guarded them: %d\n", unk, unkg);
+    printf("             what-if a category its own voters settled on with under 10 votes behind it weighed no more than "
+           "a word in a blurb: %d cards kept back today would stand clear, of which %d are titles the labels want kept "
+           "back at this strictness\n", lostn, lostw);
     printf("             what-if a certification of %d or more guarded a card by itself: +%d cards kept back"
            " (%d with no report at all, %d whose report the guard already had), of the new ones %d labelled never\n",
       CERT_FLOOR[lv], cf_add, cf_norep, cf_thin, cf_never);
@@ -175,11 +229,12 @@ static void pass(const char *what, const char *genres) {
         int w = GUARD_W_NONE;
         int got = guard_check(&t[i].it, g.n ? &g : NULL, &c, &w), want = t[i].want <= lv;
         if (got == want) continue;
-        const char *a = "", *b = "", *cc = "";
-        if (got) { alone(&t[i], lv, genres, 1, 0, 0, &a); alone(&t[i], lv, genres, 0, 1, 0, &b);
-          if (genres && *genres) alone(&t[i], lv, genres, 0, 0, 1, &cc); }
-        char by[160]; snprintf(by, sizeof by, "%s%s%s%s", *a ? a : "nothing alone", *b ? " + " : "", b,
-          *cc ? " + the genre" : "");
+        const char *a = "", *cc = "", *dd = "";
+        if (got) { alone(&t[i], lv, genres, 1, 0, 0, &a); alone(&t[i], lv, genres, 0, 1, 0, &cc);
+          if (genres && *genres) alone(&t[i], lv, genres, 0, 0, 1, &dd); }
+        char by[220]; snprintf(by, sizeof by, "%s%s%s%s%s", *a ? a : "nothing alone",
+          *cc ? " / the words: " : "", cc, *dd ? " / the genre" : "",
+          sent_carry(&t[i], lv, genres) ? " / and it stands clear without the guide's sentences" : "");
         printf("               %-9s %-26s want=%d got=%s   by %s\n", t[i].it.id, t[i].it.name, t[i].want,
           got ? "guarded" : "clear", by);
       }
@@ -187,36 +242,43 @@ static void pass(const char *what, const char *genres) {
   }
 }
 
-/* the report's own strength, corpus side only: what the counting run needs to know before P4 lets the vote counts set
-   the guard's confidence. For every category a report names, the level it settled on, the count behind it, and the
-   count of its strongest rival (which may be "none": the report's own answer to "was there anything at all"). Then how
-   those fall out under the rule P4 intends — settled at 25 votes or more and twice its rival, thin under 10, sound in
-   between — and how many of the settled ones are titles the labels want left alone, which is the price of trusting a
-   count without looking at what was counted. */
+/* the report's own strength, read through the rule the app runs (parental_conf, in core/parental.h): for every category a
+   report names, the level it settled on, the count behind it, and the count of its strongest rival — which may be "none",
+   the report's own answer to "was there anything at all". Then how those fall out under that rule (settled at 25 votes or
+   more and twice its rival, thin under 10, sound in between) and how many of the settled ones are titles the labels want
+   left alone, which is the price of trusting a count without looking at what was counted. And the split the counts make
+   visible: an answer whose categories are named and voted empty is not a page nobody wrote. */
 static void report_strength(void) {
-  int cat = 0, withv = 0, withs = 0;
+  int cat = 0, withv = 0, withs = 0, namedcat = 0, emptyans = 0, novote = 0;
   int wb[5] = { 0, 0, 0, 0, 0 };                        /* the count behind the level: under 10, 10..24, 25..99, 100..999, 1000 or more */
   int cf[4] = { 0, 0, 0, 0 };                           /* thin, sound, settled, and settled on a title the labels call never */
   for (int i = 0; i < n; i++) {
-    int hv = 0, hs = 0;
+    ParGuide g; pg_of(&t[i], &g);
+    int hv = g.named != 0, hs = 0;
+    if (g.named && !g.n) emptyans++;                    /* named every category, and its voters say there is nothing in any of them */
     for (int c = 0; c < PG_CATS; c++) {
-      if (t[i].haspv[c]) hv = 1;
       if (t[i].pgt[c]) hs = 1;
-      if (!t[i].lv[c] || !t[i].haspv[c]) continue;      /* only the categories the app weighed; the report's own level */
-      int win = t[i].pgv[c][t[i].lv[c]], rival = 0, hi = t[i].lv[c];
+      if (!(g.named & (1 << c))) continue;
+      namedcat++;
+      int tot = 0; for (int l = 0; l < PG_VOTES; l++) tot += g.vote[c][l];
+      if (!tot) novote++;
+      if (!t[i].lv[c]) continue;                        /* only the categories the app weighed */
+      int win = g.vote[c][t[i].lv[c]], rival = 0, hi = t[i].lv[c];
       cat++;
-      for (int l = 0; l < 4; l++) if (l != hi && t[i].pgv[c][l] > rival) rival = t[i].pgv[c][l];
+      for (int l = 0; l < PG_VOTES; l++) if (l != hi && g.vote[c][l] > rival) rival = g.vote[c][l];
       wb[win < 10 ? 0 : win < 25 ? 1 : win < 100 ? 2 : win < 1000 ? 3 : 4]++;
-      int k = win < 10 ? 0 : (win >= 25 && win >= 2 * rival) ? 2 : 1;
+      int k = parental_conf(&g, c) == PG_CONF_THIN ? 0 : parental_conf(&g, c) == PG_CONF_SETTLED ? 2 : 1;
       cf[k]++;
       if (k == 2 && t[i].want == 3) cf[3]++; }
     if (hv) withv++;
     if (hs) withs++; }
   printf("what a report is made of: %d titles carry the vote counts and %d carry sentences of their own (%d bytes of "
-         "them, the most the app will keep per title); %d weighed categories\n", withv, withs, sentBytes, cat);
+         "them); %d categories named, %d of them weighed by the app, %d named with nobody having voted, and %d titles "
+         "whose answer names categories its own voters say are empty in every one of them — a page voted empty is not a "
+         "page nobody wrote\n", withv, withs, sentBytes, namedcat, cat, novote, emptyans);
   printf("             the votes behind the level a report settled on: under 10: %d, 10-24: %d, 25-99: %d, 100-999: %d, "
          "1000 or more: %d\n", wb[0], wb[1], wb[2], wb[3], wb[4]);
-  printf("             as P4 would read them (25 votes or more and twice its rival is settled, under 10 is thin): "
+  printf("             as the app reads them (25 votes or more and twice its rival is settled, under 10 is thin): "
          "thin %d, sound %d, settled %d — of the settled ones %d belong to titles the labels want left alone\n",
     cf[0], cf[1], cf[2], cf[3]);
 }
@@ -249,6 +311,9 @@ int main(int argc, char **argv) {
   char all[128]; guard_genres_list((1 << GUARD_GENRES) - 1, all, sizeof all);
   pass("the person's own rules, no genre blocked", "");
   pass("the same, with every offered genre blocked", all);          /* what blocking the broad genres really costs */
+  wt_on = 1;
+  pass("the same rules, and IMDb's own sentences weighed as severity too (the app leaves that off: GuardConf.gtext)", "");
+  wt_on = 0;
   printf("corpus: ok\n");
   return fails ? 1 : 0;
 }

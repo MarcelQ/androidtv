@@ -175,25 +175,25 @@ void guard_init(const char *assetDir) {
    or a dash ends a word, so "killer's" and "self-harm" read as their parts; foreign letters are kept as parts of theirs,
    so no English word cuts inside one). Where a word stands is part of what it says: a title that calls itself "Killer"
    is a claim about itself, a blurb that mentions killing once is a thing blurbs do about every film ---- */
-#define TMAX 128                                                        /* the words of one card, title then summary */
+#define TMAX 160                                                        /* the words read at one go: a card's title and summary together (the longest in the corpus is 58 words), or one category of the guide's sentences (690 bytes, 120 words, the most any one category holds). Past this the rest of the text is not read */
 #define TLEN 28
 #define PROX 4                                                          /* two of a pack's words this close are one thought, not two hints */
 #define NEGFAR 3                                                        /* a denial this many words before a word denies it */
 static char TW[TMAX][TLEN];
-static unsigned char TAT[TMAX];                                         /* 0: the title, 1: the summary */
+static unsigned char TAT[TMAX];                                         /* 0: the title, 1: the summary (and anything the guard did not write about itself) */
 static int TN;
+static void tok_run(const unsigned char *p, int at) {
+  while (*p && TN < TMAX) {
+    if (*p < 0x80 && !isalnum(*p)) { p++; continue; }
+    int n = 0;
+    while (*p && (*p >= 0x80 || isalnum(*p))) { if (n < TLEN - 1) TW[TN][n++] = (char)tolower(*p); p++; }
+    TW[TN][n] = 0; TAT[TN] = (unsigned char)at; TN++; } }
 static void tokenize(const Item *it) {
-  TN = 0;
-  for (int w = 0; w < 2 && it; w++) {
-    const unsigned char *p = (const unsigned char *)(w ? it->description : it->name);
-    while (*p && TN < TMAX) {
-      if (*p < 0x80 && !isalnum(*p)) { p++; continue; }
-      int n = 0;
-      while (*p && (*p >= 0x80 || isalnum(*p))) { if (n < TLEN - 1) TW[TN][n++] = (char)tolower(*p); p++; }
-      TW[TN][n] = 0; TAT[TN] = (unsigned char)w; TN++;
-    }
-  }
-}
+  TN = 0; if (!it) return;
+  tok_run((const unsigned char *)it->name, 0); tok_run((const unsigned char *)it->description, 1); }
+/* one category of the guide's sentences, read on its own: none of them is the title calling itself something, so every
+   word in them is read as a word in a summary is — a hint until something agrees with it */
+static void tok_text(const char *s) { TN = 0; tok_run((const unsigned char *)(s ? s : ""), 1); }
 static int word_of(int t, int i) {                                      /* which word of the pack, -1 for none */
   for (int q = 0; q < PN[t]; q++) if (!strcmp(TW[i], PW[t][q].w)) return q;
   return -1;
@@ -270,6 +270,7 @@ const char *guard_why_name(int w) {
   if (w < PG_CATS) return CAT_EN[w]; /* (the guide's own words, the reviews' keys: the drawer wraps all of this in T()) */
   if (w < PG_CATS + GUARD_THEMES) return guard_theme_name(w - PG_CATS); /* a pack says its own name: a holiday guard reads "Pagan holidays", never "Frightening scenes" */
   if (w == GUARD_W_CERT) return "Its age rating";                      /* (said by nothing yet: what a certification will name on the card's tag) */
+  if (w >= GUARD_W_GTEXT(0) && w < GUARD_W_GTEXT(PG_CATS)) return CAT_EN[w - GUARD_W_GTEXT(0)]; /* the guide's sentences about this category: they say the category, because that is the heading they were written under */
   return "";
 }
 
@@ -297,25 +298,55 @@ static int ev_score(const Ev *e) {
 }
 static int ev_src(const Ev *e, int carried) {
   if (carried > e->snd) return e->hisrc;                                /* what carried it was the thin source agreeing */
-  return e->sndsrc;
-}
+  return e->sndsrc; }
+static int guard_tt(const char *id, char *out, size_t cap);             /* the IMDb id inside a card's id (with the verdict cache, below) */
 
 /* src[PG_CATS] (which guard_check asks for): what gave each category its score, as a GUARD_W_* — the source that
    carried it, so the card's tag says what it really was (a pack that got it there says its own name) */
 static int guard_scores_w(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS], int src[PG_CATS]) {
   Ev e[PG_CATS];
-  for (int i = 0; i < PG_CATS; i++) { memset(&e[i], 0, sizeof e[i]); e[i].hisrc = e[i].sndsrc = GUARD_W_NONE; out[i] = 0; if (src) src[i] = GUARD_W_NONE; }
+  int plv[PG_CATS];                                                     /* the guide's own level per category: what its sentences may agree with, and nothing more */
+  for (int i = 0; i < PG_CATS; i++) { memset(&e[i], 0, sizeof e[i]); e[i].hisrc = e[i].sndsrc = GUARD_W_NONE; out[i] = 0; plv[i] = 0; if (src) src[i] = GUARD_W_NONE; }
   if (!cf || !cf->mode) return 0;
-  if (pg) for (int k = 0; k < pg->n; k++)
-    if (pg->cat[k] >= 0 && pg->cat[k] < PG_CATS && (cf->cats & (1 << pg->cat[k]))) ev_add(&e[pg->cat[k]], pg->lvl[k], EV_SETTLED, GUARD_W_CAT(pg->cat[k])); /* mild 1, moderate 2, severe 3, as the guide gives them */
+  if (pg) for (int k = 0; k < pg->n; k++) {
+    if (pg->cat[k] < 0 || pg->cat[k] >= PG_CATS) continue;
+    plv[pg->cat[k]] = pg->lvl[k];
+    if (!(cf->cats & (1 << pg->cat[k]))) continue;
+    /* mild 1, moderate 2, severe 3, as the guide gives them, and how sure its own voters were about it: settled when the
+       level stands on 25 votes or more and twice its strongest rival (core/parental.h). A report is never weighed below
+       sound however few votes it stands on, and that is a choice, not an oversight: over the 107 labelled titles the
+       counting run says how many cards a gentle look would let stand if a thin count pulled its report down to thin
+       evidence (pg_thin_out there) — a title whose only other source is one word in a blurb would then guard at nothing at all.
+       What a thin count is worth is cut together with the level rule, not apart from it. */
+    ev_add(&e[pg->cat[k]], pg->lvl[k], parental_conf(pg, pg->cat[k]) >= PG_CONF_SETTLED ? EV_SETTLED : EV_SOUND, GUARD_W_CAT(pg->cat[k])); }
   if (cf->text) {
     tokenize(it);
     for (int t = 0; t < GUARD_THEMES; t++) {
       if (!(cf->themes & (1 << t)) || !(cf->cats & (1 << TH[t].cat))) continue;
       Ws w; pack_scan(t, &w);
-      if (w.sev) ev_add(&e[TH[t].cat], w.sev, w.conf == 1 ? EV_THIN : EV_SOUND, GUARD_W_THEME(t));
-    }
-  }
+      if (w.sev) ev_add(&e[TH[t].cat], w.sev, w.conf == 1 ? EV_THIN : EV_SOUND, GUARD_W_THEME(t)); }
+    /* the guide's own sentences, read under the category they were written for, when the person asks for that too
+       (GuardConf.gtext). The votes say how much a category holds; these say what is in it, and they are the only place
+       this source describes a picture in words. They agree with a category its own voters already put a level on and
+       never open one of their own — a page voted empty in every category keeps its title clear whatever its reviews talk
+       about — and they are weighed exactly like the card's own words are: a phrase out of the pack says what it says, one
+       word on its own stays a thin hint. Over the 107 labelled titles that is worth nothing and costs something: every
+       card it newly keeps back is one the labels want shown (+5 wrongly guarded at a gentle look, +4 at a balanced one,
+       nothing at all at a strict one, nothing missed anywhere), and the family titles it drags in are the ones a balanced
+       look is trusted to leave alone — IMDb writes these notes from what people report having seen, and a comedy's notes
+       are full of the words its characters say. So the sentences are kept, shown and logged, and not weighed: the
+       counting run still reads them and prints that pass, so the choice can be argued with numbers and turned back on. */
+    if (cf->gtext) {
+      char tt[16];
+      if (guard_tt(it->id, tt, sizeof tt)) for (int c = 0; c < PG_CATS; c++) {
+        if (!plv[c] || !(cf->cats & (1 << c))) continue;
+        const char *tx = parental_text(tt, c);
+        if (!tx || !*tx) continue;
+        tok_text(tx);
+        for (int t = 0; t < GUARD_THEMES; t++) {
+          if (TH[t].cat != c || !(cf->themes & (1 << t))) continue;
+          Ws w; pack_scan(t, &w);
+          if (w.sev) ev_add(&e[c], w.sev, w.conf == 1 ? EV_THIN : EV_SOUND, GUARD_W_GTEXT(c)); } } } }
   if (cf->genres && *cf->genres) for (int g = 0; g < GUARD_GENRES; g++)
     if ((cf->cats & (1 << GG[g].cat)) && has_genre(cf->genres, GG[g].name) && has_genre(it->genres, GG[g].name))
       ev_add(&e[GG[g].cat], 2, EV_THIN, GUARD_W_CAT(GG[g].cat));        /* a genre the person keeps away: it agrees up to moderate, and never guards alone */
@@ -350,7 +381,7 @@ int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int ou
 #define GC_N 512
 typedef struct { char id[SB_ID]; int guarded, why, haspg; } Gc;
 static Gc GC[GC_N]; static int GCn, GCpos;
-static struct { int mode, level, cats, themes, text, why, gs; char genres[256]; } cur; static int have;
+static struct { int mode, level, cats, themes, text, gtext, why, gs; char genres[256]; } cur; static int have;
 /* the IMDb id inside a card's id ("imdb:tt0903747", an episode "tt0903747:3:5"): the show's own, what a report exists for */
 static int guard_tt(const char *id, char *out, size_t cap) {
   if (!id) return 0;
@@ -439,11 +470,12 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
   if (!pg) pg = guard_pg_have(it->id); /* the report the app already has for it: the drawer asks with nothing in hand */
   const char *gn = cf->genres ? cf->genres : ""; /* (the blocked genres are compared, never copied: a card weighed many times a frame) */
   if (have && (cur.mode != cf->mode || cur.level != cf->level || cur.cats != cf->cats || cur.gs != gsGen ||
-      cur.themes != cf->themes || cur.text != cf->text || cur.why != cf->why || strcmp(cur.genres, gn))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting or a kept-out title moved: every verdict is made again */
+      cur.themes != cf->themes || cur.text != cf->text || cur.gtext != cf->gtext || cur.why != cf->why ||
+      strcmp(cur.genres, gn))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting or a kept-out title moved: every verdict is made again */
   Gc *e = NULL; for (int i = 0; i < GCn; i++) if (!strcmp(GC[i].id, it->id)) { e = &GC[i]; break; }
   if (e && (e->haspg || !pg)) { if (why) *why = e->why; return e->guarded; } /* its verdict stands: nothing copied, nothing weighed */
   have = 1; cur.mode = cf->mode; cur.level = cf->level; cur.cats = cf->cats; cur.themes = cf->themes;
-  cur.text = cf->text; cur.why = cf->why; cur.gs = gsGen; snprintf(cur.genres, sizeof cur.genres, "%s", gn);
+  cur.text = cf->text; cur.gtext = cf->gtext; cur.why = cf->why; cur.gs = gsGen; snprintf(cur.genres, sizeof cur.genres, "%s", gn);
   int sc[PG_CATS], src[PG_CATS], hi = guard_scores_w(it, pg, cf, sc, src), cut = guard_cut(cur.level), w = GUARD_W_NONE;
   for (int c = 0; c < PG_CATS && hi >= cut; c++) if ((cur.cats & (1 << c)) && sc[c] >= cut) { w = src[c]; break; } /* the first category over the line names itself; a pack that got it there says its own name */
   if (!e) { e = &GC[GCpos]; GCpos = (GCpos + 1) % GC_N; if (GCn < GC_N) GCn++; snprintf(e->id, sizeof e->id, "%s", it->id); }

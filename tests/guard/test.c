@@ -26,6 +26,18 @@ void store_set(const char *key, const char *value) {
   snprintf(svals[nsval].k, sizeof svals[nsval].k, "%s", key); snprintf(svals[nsval].v, sizeof svals[nsval].v, "%s", value ? value : ""); nsval++; }
 static void sset(const char *k, const char *v) { store_set(k, v); }
 
+/* the guide's own sentences: core/parental.c keeps them with the report and hands them to the guard by the IMDb id in a
+   card's id. Here they are given by hand — this test weighs what the guard does with the sentences, not how they
+   arrive — one title at a time, and taken away again when the block is done, so no other card can pick them up */
+static const char *gtId; static const char *gt[PG_CATS];
+const char *parental_text(const char *id, int cat) {
+  if (!gtId || !id || cat < 0 || cat >= PG_CATS || strncmp(id, gtId, strlen(gtId))) return "";
+  return gt[cat] ? gt[cat] : ""; }
+static void gtext(const char *id, const char *nudity, const char *violence, const char *prof, const char *drugs,
+                  const char *fright) {
+  gtId = id; gt[PG_NUDITY] = nudity; gt[PG_VIOLENCE] = violence; gt[PG_PROFANITY] = prof; gt[PG_DRUGS] = drugs;
+  gt[PG_FRIGHT] = fright; }
+
 static int ids;
 static Item mk(const char *name, const char *desc, const char *genres) {
   Item it; memset(&it, 0, sizeof it);
@@ -124,6 +136,75 @@ int main(void) {
     int w = 9; GuardConf g = cf(2, 0); CHECK(guard_check(&it, NULL, &g, &w) == 1 && w == GUARD_W_THEME(GT_WEAPONS)); }
   { Item it = mk("Quiet Valley", "there was no sexual assault in it", NULL);      /* a phrase the sentence takes back */
     GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 0); }
+
+  /* --- how sure the guide's own voters were: the counts decide it, never the level. This is the rule guard.c reads
+     (core/parental.h), tried against counts on their own. "none" is a rival like any other, because it is the voters'
+     own answer to "was there anything at all" --- */
+  { ParGuide g; memset(&g, 0, sizeof g); g.n = 1; g.cat[0] = PG_VIOLENCE; g.lvl[0] = PG_SEVERE;
+    CHECK(parental_conf(&g, PG_VIOLENCE) == 0);                          /* not one count kept, as in a cache file written before counts were kept: the rule says nothing about how sure the voters were, and the guard still weighs the level as it always did */
+    g.named = 1 << PG_VIOLENCE;
+    g.vote[PG_VIOLENCE][0] = 1; g.vote[PG_VIOLENCE][3] = 4;
+    CHECK(parental_conf(&g, PG_VIOLENCE) == PG_CONF_THIN);               /* four votes behind a severe report */
+    g.vote[PG_VIOLENCE][3] = 9; CHECK(parental_conf(&g, PG_VIOLENCE) == PG_CONF_THIN);   /* under ten is thin, and no more */
+    g.vote[PG_VIOLENCE][3] = 30; g.vote[PG_VIOLENCE][2] = 12;
+    CHECK(parental_conf(&g, PG_VIOLENCE) == PG_CONF_SETTLED);            /* 30 with its strongest rival at 12: twice over, and 25 votes or more */
+    g.vote[PG_VIOLENCE][3] = 24; CHECK(parental_conf(&g, PG_VIOLENCE) == PG_CONF_SOUND); /* 24 is not 25: sound, not settled */
+    g.vote[PG_VIOLENCE][3] = 25; g.vote[PG_VIOLENCE][2] = 13;
+    CHECK(parental_conf(&g, PG_VIOLENCE) == PG_CONF_SOUND);              /* 25 is not twice 13 */
+    g.lvl[0] = PG_MILD; g.vote[PG_VIOLENCE][3] = 0; g.vote[PG_VIOLENCE][0] = 20; g.vote[PG_VIOLENCE][1] = 25;
+    CHECK(parental_conf(&g, PG_VIOLENCE) == PG_CONF_SOUND);              /* and "none" at 20 stands as its rival: 25 is not twice 20 */
+    CHECK(parental_conf(&g, PG_DRUGS) == 0); }                           /* a category the answer does not have */
+
+  /* --- the guide's own sentences, read under the category they were written for (GuardConf.gtext, which the app leaves
+     off: the numbers that decided that are in core/guard.h and tests/guard/corpus.c). The votes say how much a category
+     holds; the sentences say what is in it, and they are the only place this source describes a picture in words. They
+     agree with a category its own voters put a level on, they never open one of their own, and one word by itself stays
+     a thin hint: weighed exactly as a word dropped in a blurb is --- */
+  gtext("tt9000001", NULL, "it contains graphic violence", NULL, NULL, NULL);
+  { ParGuide mod; memset(&mod, 0, sizeof mod); mod.n = 1; mod.cat[0] = PG_VIOLENCE; mod.lvl[0] = PG_MODERATE;
+    Item it = mkid("imdb:tt9000001", "A Quiet Hour", "two neighbours talk over a fence", "Drama");
+    GuardConf g = cf(2, 0); g.gtext = 1; int w = 9;
+    CHECK(guard_check(&it, &mod, &g, &w) == 1 && w == GUARD_W_GTEXT(PG_VIOLENCE)); /* the voters settled on moderate violence; the guide's own note says what it looked like, and a gentle look takes that seriously */
+    CHECK(!strcmp(guard_why_name(w), "Violence"));                      /* the tag names the category: that is the heading the sentence stands under */
+    Item off = mkid("imdb:tt9000007", "A Quiet Hour III", "two neighbours talk over a fence", "Drama");
+    GuardConf d = cf(2, 0);
+    CHECK(verdict(&off, &mod, &d) == 0); }                              /* and off, as the app ships it, the very same card stands clear: the sentences are kept and shown, not weighed */
+  { GuardConf d; guard_conf(&d); CHECK(d.gtext == 0); }                 /* read from the store as a person leaves it: the shipped default is off, and no key turns it on */
+  gtext("tt9000002", NULL, "it contains graphic violence", NULL, NULL, NULL);
+  { ParGuide mod; memset(&mod, 0, sizeof mod); mod.n = 1; mod.cat[0] = PG_VIOLENCE; mod.lvl[0] = PG_MODERATE;
+    Item it = mkid("imdb:tt9000002", "A Quiet Hour II", "two neighbours talk over a fence", "Drama");
+    GuardConf g = cf(2, 0); g.text = 0; g.gtext = 1;
+    CHECK(verdict(&it, &mod, &g) == 0); }                               /* the words not read at all: neither the card's nor the guide's, and moderate on its own is not a gentle look's */
+  gtext("tt9000003", NULL, NULL, NULL, NULL, "a child is haunted");
+  { ParGuide mild; memset(&mild, 0, sizeof mild); mild.n = 1; mild.cat[0] = PG_VIOLENCE; mild.lvl[0] = PG_MILD;
+    Item it = mkid("imdb:tt9000003", "The Old House", "a family moves to the coast", "Drama");
+    GuardConf b = cf(2, 1); b.gtext = 1;
+    CHECK(verdict(&it, &mild, &b) == 0); }                              /* and the sentences never open a category: its own voters put nothing under Frightening scenes, so what was written there is not read at all */
+  gtext("tt9000004", NULL, NULL, NULL, NULL, "a child is haunted");
+  { ParGuide mild; memset(&mild, 0, sizeof mild); mild.n = 2; mild.cat[0] = PG_VIOLENCE; mild.lvl[0] = PG_MILD;
+    mild.cat[1] = PG_FRIGHT; mild.lvl[1] = PG_MILD;
+    Item it = mkid("imdb:tt9000004", "The Old House II", "a family moves to the coast", "Drama");
+    GuardConf b = cf(2, 1), g = cf(2, 0); b.gtext = g.gtext = 1; int w = 9;
+    CHECK(guard_check(&it, &mild, &b, &w) == 1 && w == GUARD_W_GTEXT(PG_FRIGHT)); /* where the voters did put a level, the note says how far it goes: a mild category, and the guide writes of a haunted child */
+    CHECK(!strcmp(guard_why_name(w), "Frightening scenes"));
+    CHECK(verdict(&it, &mild, &g) == 0); }                              /* and no further than the words say: a gentle look still wants severe */
+  gtext("tt9000005", NULL, "there is some blood", NULL, NULL, NULL);
+  { ParGuide mild; memset(&mild, 0, sizeof mild); mild.n = 1; mild.cat[0] = PG_VIOLENCE; mild.lvl[0] = PG_MILD;
+    Item it = mkid("imdb:tt9000005", "Town Meeting", "a council fights over a car park", "Drama");
+    GuardConf b = cf(2, 1); b.gtext = 1;
+    CHECK(verdict(&it, &mild, &b) == 0); }                              /* one of the pack's words, on its own, is a thin hint wherever it stands: even under its own heading it does not lift a mild category */
+  gtext("tt9000006", NULL, NULL, NULL, NULL, "it is a christmas story with santa");
+  { ParGuide mild; memset(&mild, 0, sizeof mild); mild.n = 1; mild.cat[0] = PG_FRIGHT; mild.lvl[0] = PG_MILD;
+    Item it = mkid("imdb:tt9000006", "Long Nights", "a village keeps its own calendar", "Family");
+    GuardConf b = cf(2, 1), on = cf(2, 1); b.gtext = on.gtext = 1;
+    b.themes = guard_def_themes(1);                                       /* a balanced look's own packs: the holiday pack is not one of them */
+    on.themes = b.themes | (1 << GT_HOLIDAYS);
+    CHECK(verdict(&it, &mild, &b) == 0);                                  /* so its words are not read here, in the guide's sentences or anywhere else */
+    CHECK(verdict(&it, &mild, &on) == 1); }                               /* and a person who switched it on gets the sentences read by it too */
+  { ParGuide sev; memset(&sev, 0, sizeof sev); sev.n = 1; sev.cat[0] = PG_FRIGHT; sev.lvl[0] = PG_SEVERE;
+    Item it = mk("An Old Answer", "a documentary about the sea", NULL);
+    GuardConf g = cf(2, 0);
+    CHECK(verdict(&it, &sev, &g) == 1); }                               /* a report with no counts at all — read out of a cache file from before they were kept — weighs exactly as it used to: the counts say how sure the voters were, never whether they count */
 
   /* --- the holiday pack (Christmas, Halloween and their like): it names a celebration, not what it shows, so its
      words are hints; they keep a title out of sight at a strict look, and at a balanced one only when they agree --- */
