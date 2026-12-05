@@ -3666,14 +3666,15 @@ static void draw_tray(void) {
   static TMemo tabM[40], ttlM;
   if (P.tray.ntabs) { for (int i = 0; i < P.tray.ntabs; i++) { tabW[i] = TAB_PAD + tm_width(&tabM[i], P.tray.tabs[i], TAB_FS, 700, 0); tabsW += tabW[i] + TAB_GAP; } hdW = tabsW; hdH = 28 + text_line_height(TAB_FS) + 22; if (ak == 5 || ak == 2) { hdH += L24 + 14; hdW = fmaxf(hdW, tm_width(&ttlM, P.tray.title, 24, 800, 0)); } }
   else if (P.tray.title[0]) { hdH = L30 + 18; hdW = tm_width(&ttlM, P.tray.title, 30, 800, 0); }
+  int coltray = ak == 4 || ak == 7; /* (the subtitles and the profanity blocker: trays of columns side by side, of one column for the blocker) */
   float xs[MAXROW], ws[MAXROW], hs[MAXROW], rowH = 0, rowW = 0;
-  if (ak != 4 && ak != 2 && ak != 5) for (int i = 0; i < P.tray.n; i++) { ws[i] = item_w(&P.tray.row[i], ak); hs[i] = item_h(&P.tray.row[i]); xs[i] = rowW; rowW += ws[i] + (P.tray.row[i].k == 0 ? 0 : 18); /* notes have no margin */ if (hs[i] > rowH) rowH = hs[i]; }
+  if (!coltray && ak != 2 && ak != 5) for (int i = 0; i < P.tray.n; i++) { ws[i] = item_w(&P.tray.row[i], ak); hs[i] = item_h(&P.tray.row[i]); xs[i] = rowW; rowW += ws[i] + (P.tray.row[i].k == 0 ? 0 : 18); /* notes have no margin */ if (hs[i] > rowH) rowH = hs[i]; }
   int srcs = ak == 2 || ak == 5;
-  if (ak == 4) { CP = P.tray.ncols && P.tray.ncols <= 2 ? 340 : 282; if (P.tray.ncols == 1 && P.tray.ntabs) CP = fmaxf(CP, tabsW - TAB_GAP + 16); CPW = CP - 50; } /* (one column under tabs: as wide as the tray the tabs make, its words never cut) */
+  if (coltray) { CP = P.tray.ncols && P.tray.ncols <= 2 ? 340 : 282; if (P.tray.ncols == 1 && P.tray.ntabs) CP = fmaxf(CP, tabsW - TAB_GAP + 16); CPW = CP - 50; } /* (one column under tabs: as wide as the tray the tabs make, its words never cut) */
   /* the subtitles' columns as tall as the tallest one's entries, COL_LH at most (more: that column scrolls) */
-  float colLH = COL_LH; if (ak == 4) { float mx = 0; for (int c = 0; c < P.tray.ncols && c < 4; c++) { const TCol *cl = &P.tray.cols[c]; float h = 0; int n = cl->n < 300 ? cl->n : 300; for (int i = 0; i < n; i++) h += col_item_h(&cl->items[i]) + (cl->items[i].k == 0 ? 0 : 10); if (n && cl->items[n - 1].k != 0) h -= 10; if (c == 0 && studio_tab_on()) h += 14 + PV_H(CPW) + 52; /* (the picture and its key under it) */ if (h > mx) mx = h; } colLH = fminf(COL_LH, fmaxf(mx + 6, 72)); }
-  float colH = 6 + (6 + L18 + 14) + colLH + 4, listH = ak == 4 ? colH : srcs ? SRC_VH : rowH;
-  float W = ak == 4 ? 56 + (P.tray.ncols ? P.tray.ncols : 4) * CP - 10 /* the last column as far from the edge as the first */ : srcs ? SRC_W : fminf(SB_W * 0.6f, 2 + 60 + fmaxf(rowW, hdW)), H = 2 + 22 + hdH + 8 + listH + 8 + 20, x = SB_W - 72 - W, y;
+  float colLH = COL_LH; if (coltray) { float mx = 0; for (int c = 0; c < P.tray.ncols && c < 4; c++) { const TCol *cl = &P.tray.cols[c]; float h = 0; int n = cl->n < 300 ? cl->n : 300; for (int i = 0; i < n; i++) h += col_item_h(&cl->items[i]) + (cl->items[i].k == 0 ? 0 : 10); if (n && cl->items[n - 1].k != 0) h -= 10; if (c == 0 && studio_tab_on()) h += 14 + PV_H(CPW) + 52; /* (the picture and its key under it) */ if (h > mx) mx = h; } colLH = fminf(COL_LH, fmaxf(mx + 6, 72)); }
+  float colH = 6 + (6 + L18 + 14) + colLH + 4, listH = coltray ? colH : srcs ? SRC_VH : rowH;
+  float W = coltray ? 56 + (P.tray.ncols ? P.tray.ncols : 4) * CP - 10 /* the last column as far from the edge as the first */ : srcs ? SRC_W : fminf(SB_W * 0.6f, 2 + 60 + fmaxf(rowW, hdW)), H = 2 + 22 + hdH + 8 + listH + 8 + 20, x = SB_W - 72 - W, y;
   if (P.tray.ntabs && !srcs && W < tabsW - TAB_GAP + 62) W = fminf(tabsW - TAB_GAP + 62, SB_W - 144); /* the tabs in view where they fit, never wider than the screen (many seasons: the pills scroll); Sources keeps its width (many addons: the pills scroll, the list stays in view) */
   /* every tray takes the size of what is in it, and glides there when that changes (a group folded, a tab switched) */
   { static Mo tH, tW; static int tk; if (tk != ak || P.tray.openA.v < 0.02f) { mo_set(&tH, H); mo_set(&tW, W); tk = ak; } else { if (fabsf(tH.to - H) > 0.5f) mo_to(&tH, H, .26f, C_OUT, 0); if (fabsf(tW.to - W) > 0.5f) mo_to(&tW, W, .26f, C_OUT, 0); } static double lt; double nw = now_(); float fdt = lt ? (float)(nw - lt) : 0; lt = nw; if (fdt > 0.05f) fdt = 0.05f; mo_tick(&tH, fdt); mo_tick(&tW, fdt); H = tH.v; W = tW.v; }
@@ -3710,7 +3711,7 @@ static void draw_tray(void) {
   /* changing tabs: what was shown slides out the other way and fades, the new one comes in from the side of the move */
   float swa = TM.swA.v, swx = TM.swPend ? -TM.swDir * 28 * (1 - swa) : TM.swDir * 28 * (1 - swa); int sw = swa < 0.999f;
   if (sw) { gfx_opacity_push(swa); gfx_offset_push(swx, 0); }
-  if (ak == 4) { /* subtitles: columns side by side (the page's last one runs a little past the tray's edge) */
+  if (coltray) { /* subtitles, and the blocker: columns side by side (the page's last one runs a little past the tray's edge) */
     gfx_clip_push(ix, lstTop, W - 2, listH + 16);
     /* the focused column's backdrop glides from column to column */
     { int on = P.tray.zone == 2 && P.tray.c < P.tray.ncols; float tx = ix + 22 + 5 + P.tray.c * CP;
