@@ -21,13 +21,14 @@ void spoil_picture(const char *src, float x, float y, float w, float h, float r)
    setting is, nudge 0..1 a small peek of the eye */
 void spoil_mark(float cx, float cy, float d, float hint, float nudge);
 /* ---- the content guard (core/guard.c) drawn in this same language: a guarded card's art with the very shade a hidden
-   episode's still takes, the crossed eye, and what guarded it named under it. Guarded and not asked for: whole; shown
-   clear (OK on it, kept per title): the shade fading off in the same 0.55 s and the eye going as it grows, exactly as
-   spoil_reveal_over does. src: the art the card stands on, r its corners, d the eye's size; 1: some shade was drawn ---- */
+   episode's still takes, the crossed eye, and what guarded it named under it — its words and its page are left alone,
+   the guard keeps pictures out of focus, never sentences. Guarded and not asked for: whole; shown clear (OK on it, kept
+   per title): the shade fading off in the same 0.55 s and the eye going as it grows, exactly as spoil_reveal_over does.
+   src: the art the card stands on, r its corners, d the eye's size; 1: some shade was drawn ---- */
 int  spoil_guard(const Item *it, const char *src, float x, float y, float w, float h, float r, float d);
-/* and its words, out of focus while it guards, whole once it is shown clear: draws them and returns 1 when it blurred
-   them; 0 when the caller draws them as it normally would (same shape as text_draw_wrapped) */
-int  spoil_guard_text(const Item *it, const char *t, float x, float y, float maxW, int maxLines, int px, int weight, uint32_t color, int align, float lineH);
+/* the soft copy of a page's backdrop, at the shape the backdrop is drawn in: the picture keeps its place, its shading
+   and the glass over it, and only its detail goes (a guarded title's art, on Home and its pages) */
+unsigned spoil_soft_tex(const char *src);
 /* "Blur pictures and text": a hidden episode's words drawn out of focus, as wide and as many lines as they would be: the
    text made at a seventh of its size and drawn up (one soft quad a line, four faint passes a hair apart), so its shape reads and
    its words don't. Same arguments as text_draw_wrapped; returns its lines */

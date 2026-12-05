@@ -123,6 +123,7 @@ void bg_clear(void);
 void bg_draw(void);
 void bg_tick(float dt);
 void bg_set_mode(int detail);                                  /* the shading: a title page shows more of the cover */
+void bg_art_soft(int soft);                                    /* the content guard: the page's picture kept out of focus (its title guards), its words, shading and glass untouched */
 const char *bg_current(void);
 void app_ambient_guide(int mode);                             /* the guide takes Settings' two glows for its page: 1 up, 2 fading out, 0 gone */
 unsigned int app_ambient_glass_tex(void); /* those glows, small, for glass over them (upside down, as targets are), 0 none */

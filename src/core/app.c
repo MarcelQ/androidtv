@@ -28,6 +28,8 @@
 #include "ui/img.h"
 #include "ui/icon.h"
 #include "ui/palette.h"
+#include "ui/spoil.h"
+#include "core/guard.h"
 #include "screens/player.h"
 #include "screens/saver.h"
 #include "core/hit.h"
@@ -659,8 +661,9 @@ void app_clock_top(void) { extern int welcome_covers(void); if (splash_signed_in
 /* ---- the backdrop: two layers, the new one fades in over the old (never a dip to black) ---- */
 #define BGW 1280
 #define BGH 720
-typedef struct { char url[512]; GLuint tex; float aspect; GfxTarget baked; char bakedUrl[512]; int mode, bakedMode, bakedRtl, bakedOk; } BgLayer; /* baked = the picture with its shading, made once per change */
+typedef struct { char url[512]; GLuint tex; float aspect; GfxTarget baked; char bakedUrl[512]; int mode, bakedMode, bakedRtl, bakedOk, soft, bakedSoft; } BgLayer; /* baked = the picture with its shading, made once per change */
 static BgLayer bgL[2]; static int bgTop;        /* bgL[bgTop] is above */
+static int bgSoftWant;                          /* the content guard: the page's picture kept out of focus (its title guards), its words and its glass as they are */
 static Timer1 bgFade; static int bgFadingIn, bgFadingOut;
 static char bgCur[512], bgWant[512], bgAlt[512]; static double bgNotBefore; static int bgWaiting;
 static int bgMode;                              /* 0 = the main pages' shading, 1 = a title page's */
@@ -690,11 +693,19 @@ static void bg_show(const char *u, GLuint tex, float aspect) {
     bgFade.on = 0; }
   int nx = !bgTop; /* the hidden layer takes the picture and fades in above */
   if (!bgL[bgTop].url[0] && bgL[nx].url[0]) { nx = bgTop; }
-  snprintf(bgL[nx].url, sizeof bgL[nx].url, "%s", u); bgL[nx].tex = tex; bgL[nx].aspect = aspect; bgL[nx].mode = bgMode;
+  snprintf(bgL[nx].url, sizeof bgL[nx].url, "%s", u); bgL[nx].tex = tex; bgL[nx].aspect = aspect; bgL[nx].mode = bgMode; bgL[nx].soft = bgSoftWant;
+  bgL[nx].bakedOk = 0; bgL[nx].bakedUrl[0] = 0; /* its baked copy holds the picture as it was kept: made again for this one */
   bgTop = nx; bgFadingIn = 1; bgFadingOut = 0; timer_start(&bgFade, 0.3f); bgGen++;
   snprintf(bgCur, sizeof bgCur, "%s", u);
 }
 static int bgBakeBroken;                                  /* the driver cannot draw offscreen: draw it all every frame */
+/* the content guard's hold over the page's picture: the title shown guards, so its art is kept out of focus (its words,
+   its story and the glass over the picture all stay as they are). Only the pages that show a title's own picture say so:
+   Home, Discover and a title's page; the library, live channels and search never do (core/guard.c is what decides) */
+void bg_art_soft(int soft) {
+  if (bgSoftWant == soft) return;
+  bgSoftWant = soft; bgGen++;
+  for (int i = 0; i < 2; i++) { bgL[i].soft = soft; if (bgL[i].url[0]) { bgL[i].bakedOk = 0; bgL[i].bakedUrl[0] = 0; } } /* (both, so a fade never shows the other kind) */ }
 static int bg_baked_current(const BgLayer *l) { return !bgBakeBroken && l->bakedOk && !strcmp(l->bakedUrl, l->url) && l->bakedMode == l->mode && l->bakedRtl == app_rtl(); }
 void bg_tick(float dt) {
   if (timer_tick(&bgFade, dt) >= 1 && !bgFade.on && (bgFadingIn || bgFadingOut)) {
@@ -758,11 +769,16 @@ static void vig_draw(int mode, uint32_t c, float yMax) {
       float x0 = (float)tx * SB_W / VTX, x1 = (float)e * SB_W / VTX;
       gfx_alpha_tex_uv(t, x0, y0, x1 - x0, y1 - y0, c, x0 / SB_W, y0 / SB_H, x1 / SB_W, y1 / SB_H); tx = e; } }
 }
+static void bg_shading(int mode, float alpha) { vig_draw(mode, RGBA(12, 11, 17, (int)(255 * alpha + .5f)), SB_H); }
 static void bg_picture(const BgLayer *l, float alpha) {
+  if (l->soft) { /* the content guard's page: the same picture, its detail gone (the very shape a hidden still is made at, drawn up
+     over the page). Everything else stays as it was: the shading, the glass over it, the title's words and its story */
+    GLuint s = l->url[0] ? spoil_soft_tex(l->url) : 0;
+    if (s) { gfx_image(s, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * 0.86f * alpha + 0.5f)), 0, 0, 1, 1); return; } }
+  if (!l->tex || l->aspect <= 0) return;
   float u0, v0, u1, v1; img_cover_uv(l->aspect, SB_W / SB_H, 1, &u0, &v0, &u1, &v1);
   gfx_image(l->tex, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * 0.86f * alpha + 0.5f)), u0, v0, u1, v1);
 }
-static void bg_shading(int mode, float alpha) { vig_draw(mode, RGBA(12, 11, 17, (int)(255 * alpha + .5f)), SB_H); }
 /* a still backdrop as the pages draw theirs (a picture of a page: the guide's): the page's colour, the picture at its
    strength, the shading of a main page (detail 0) or a title page (1) */
 void bg_still(unsigned tex, float aspect, int detail) {
@@ -961,6 +977,8 @@ static void ok_up(void) {
   Screen *ov = okHold.ov; (void)ov;
   if (wasDown && !menu && has) { /* short press = the card's normal action */
     if (ov) { if (app_overlay == ov && ov->open) ov->open(&it); return; }
+    if (guard_ask_open(&it, NULL)) { /* the content guard's first OK: the card is shown clear and the key stops here, whichever way its card opens (Play from Home, the page, a channel). The next OK plays it as any other title */
+      sound_play(SND_TOGGLE); fprintf(stderr, "[guard] %s — shown clear from its card's OK\n", it.id); return; }
     if (home_play_key(&it)) return; /* (Play from Home: OK plays) */
     if (screens[SCR] && screens[SCR]->open) screens[SCR]->open(&it); else app_open_item(&it); }
 }

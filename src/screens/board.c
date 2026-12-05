@@ -344,7 +344,7 @@ static int guard_tt(const Item *it, char *out, size_t cap) {
   if (n < 8 || p[n] == ':' || n >= cap) return 0;
   memcpy(out, p, n); out[n] = 0; return 1; }
 #define GPG_N 96 /* the guides asked for here, by the card's id: asked once, kept for when the cards are weighed again */
-typedef struct { char id[SB_ID]; unsigned gen; int asked, have; ParGuide g; } Gpg;
+typedef struct { char id[SB_ID]; unsigned gen; int asked, have; double at; ParGuide g; } Gpg;
 static Gpg GPG[GPG_N]; static int GPGpos; static unsigned GPGcookie;
 static Gpg *gpg_find(const char *id) { for (int i = 0; i < GPG_N; i++) if (GPG[i].asked && GPG[i].id[0] && !strcmp(GPG[i].id, id)) return &GPG[i]; return NULL; }
 /* the guide when this board already has it: the cards arrive weighed with it, not only after */
@@ -354,11 +354,17 @@ static const ParGuide *guard_pg_of(const Item *it) { const Gpg *e = gpg_find(it-
 static int guard_row(const Row *r) {
   if (r->filt || r->closing || r->shelved || r->round) return 0;
   return strcmp(r->title, "Continue Watching") && strcmp(r->title, "Upcoming episodes") && strcmp(r->title, "Live TV"); }
+/* the shade over a card, then: only for the rows the guard weighs. Its verdict is kept by title, and the same title
+   stands in a catalog row and in Continue Watching — the person's own watching place is never kept back */
+static int guard_card(const Row *r, const Item *it) { return r && guard_row(r) && it && !it->ep; }
 static void guard_pg_gone(const char *id, const ParGuide *g);
 static void guard_pg_cb(const ParGuide *g, void *ud) { /* the main thread, as every answer here */
   uintptr_t u = (uintptr_t)ud; int slot = (int)(u & 0xffu) - 1; unsigned c = (unsigned)(u >> 8);
   if (slot < 0 || slot >= GPG_N || !GPG[slot].asked || (GPG[slot].gen & 0xffffffu) != c) return; /* its place was taken meanwhile */
-  GPG[slot].have = 1; memset(&GPG[slot].g, 0, sizeof GPG[slot].g); if (g) GPG[slot].g = *g;
+  GPG[slot].have = 1; GPG[slot].at = app_now(); memset(&GPG[slot].g, 0, sizeof GPG[slot].g); if (g) GPG[slot].g = *g;
+  guard_guide(GPG[slot].id, &GPG[slot].g); /* core/guard.c keeps it too: the drawer weighs this title with its report now */
+  fprintf(stderr, "[guard] %s — its report came: %d %s — %s\n", GPG[slot].id, GPG[slot].g.n, GPG[slot].g.n == 1 ? "category" : "categories",
+    GCF.mode == 2 ? "its card goes wherever it stands" : "its art is weighed again as it draws");
   guard_pg_gone(GPG[slot].id, &GPG[slot].g); }
 /* a guide came for a title shown: weighed again with it, and in Hide mode its card goes wherever it stands. The rows'
    next page is still asked from where the addon stopped, so nothing about their paging moves */
@@ -411,7 +417,9 @@ static void guard_ask_item(const Item *it) {
     e = &GPG[GPGpos]; GPGpos = (GPGpos + 1) % GPG_N;
     snprintf(e->id, sizeof e->id, "%s", it->id); e->asked = 0; e->have = 0; memset(&e->g, 0, sizeof e->g);
     e->gen = ++GPGcookie & 0xffffffu; } /* (the cookie belongs to the place: an answer for whoever held it before is dropped) */
-  if (e->asked) return; e->asked = 1;
+  if (e->asked && e->have) return;
+  if (e->asked && app_now() - e->at < 25) return; /* (asked, its answer on the way: it waits its turn, one card at a time) */
+  e->asked = 1; e->at = app_now(); if (!e->have) e->gen = ++GPGcookie & 0xffffffu; /* (an ask that died on its way: asked again, its old answer's place kept clear) */
   parental_get(tt, guard_pg_cb, (void *)(uintptr_t)((e->gen << 8) | (unsigned)((int)(e - GPG) + 1))); }
 /* the art a card stands on, so the guard's shade is the same picture the card shows: the wide and landscape rows'
    landscape art, the rest their poster */
@@ -437,6 +445,7 @@ static void fy_guard(const Item *it, float x, float y, float w, float h) {
 static int guard_ok_first(const Item *it) { return guard_ask_open(it, it ? guard_pg_of(it) : NULL); }
 static void guard_ask_board(Board *b) {
   if (app_now() - gcfAt > 2) guard_conf_now(); /* the rules may have moved while these boards stood */
+  bg_art_soft(b->heroSet && guard_hero(b)); /* the page's picture, soft while its title guards: asked to see it (OK on its card), it comes back clear */
   if (!GCF.mode) return;
   for (int d = -1; d <= 2; d++) { int i = b->rowIdx + d; if (i < 0 || i >= b->n) continue;
     Row *r = &b->rows[i]; if (!guard_row(r)) continue;
@@ -754,7 +763,7 @@ static void fy_unit(Board *b, const Item *it, float ux, float cy, float uw, floa
         static const int PX[4] = { 22, 20, 18, 17 }, LH[4] = { 28, 25, 23, 21 }; const char *dd = NULL; int dn = 0, ds = 0;
         for (int q = 0; q < 4 && !dd; q++) { int ml = (int)(room / LH[q]), n2; if (ml < 1) continue; if (ml > 5) ml = 5; const char *d = desc_fit_w(b->view.desc, 470, ml, PX[q], 400, &n2); if (!strcmp(d, b->view.desc)) { dd = d; dn = n2; ds = q; } }
         for (int q = 0; q < 4 && !dd; q++) { int ml = (int)(room / LH[q]), n2; if (ml < 1) continue; if (ml > 5) ml = 5; const char *d = desc_fit_w(b->view.desc, 470, ml, PX[q], 400, &n2); size_t l = strlen(d); if (n2 > 0 && !(l >= 3 && !memcmp(d + l - 3, "\xe2\x80\xa6", 3))) { dd = d; dn = n2; ds = q; } }
-        if (dd) { if (!spoil_guard_text(it, dd, tx, cy + dTop, 470, dn, PX[ds], 400, WHITE_A(205), al, LH[ds])) text_draw_wrapped(dd, tx, cy + dTop, 470, dn, PX[ds], 400, WHITE_A(205), 0, al, LH[ds]); } }
+        if (dd) text_draw_wrapped(dd, tx, cy + dTop, 470, dn, PX[ds], 400, WHITE_A(205), 0, al, LH[ds]); } /* (its story whole: the guard keeps a guarded title's art out of focus, never its words) */
       if (pl) play_line(b, &b->viewIt, tx, cy + pTop, 24, 1, al); /* (Play from Home: the pill at the glass's foot, as Unfold's) */
       gfx_opacity_pop(); gfx_clip_pop(); } }
   if (active) { gfx_ring_out(ux - 4, cy - 4, uw + 8, uh + 8, R + 4, 5, WHITE_A(255)); float hp = app_hold_progress(); if (hp > 0) hold_trace_draw(ux, cy, uw, uh, R, ease_apply(EASE_IN_OUT, hp)); } /* (focused and held: Unfold's ring and the hold's trace round the unit) */
@@ -1193,11 +1202,9 @@ static float head_draw(Board *b, float x, float bot, float maxW, float maxH, int
   HeroView *v = &b->view; HeroLay *hl = hero_lay(b); int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; float lw, lh; GLuint lt;
   int has = logo_fit(v->logo, maxW, maxH, &lw, &lh, &lt), nl = hl->lyName < n ? hl->lyName : n; if (nl < 1) nl = 1; float la, na, lhN = px * 1.04f; hx_step(0, v->id, has, !v->wait, &la, &na);
   float top = has ? bot - lh : bot - nl * lhN; gfx_opacity_push(a);
-  int gd = guard_hero(b); /* guarded: the logo kept away (a logo is the name in letters) and the name out of focus */
-  if (na > 0.003f) { gfx_opacity_push(na);
-    if (gd) spoil_text(v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), al, lhN);
-    else if (has) text_draw_wrapped(v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), -1.6f, al, lhN); else sx_text_wrapped(hero_key(b), v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), -1.6f, al, lhN); gfx_opacity_pop(); }
-  if (has && !gd) { char sk[80]; snprintf(sk, sizeof sk, "logo:%s", v->id); sx_image(sk, lt, rtl ? x - lw : x, top, lw, lh, 0, WHITE_A((int)(255 * b->logoIn.v * la)), 0, 0, 1, 1); }
+  if (na > 0.003f) { gfx_opacity_push(na); /* its name whole, and its word art whole with it: what the guard keeps back is the picture behind these words, never the words */
+    if (has) text_draw_wrapped(v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), -1.6f, al, lhN); else sx_text_wrapped(hero_key(b), v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), -1.6f, al, lhN); gfx_opacity_pop(); }
+  if (has) { char sk[80]; snprintf(sk, sizeof sk, "logo:%s", v->id); sx_image(sk, lt, rtl ? x - lw : x, top, lw, lh, 0, WHITE_A((int)(255 * b->logoIn.v * la)), 0, 0, 1, 1); }
   gfx_opacity_pop(); return top; }
 static float head_h(Board *b, float maxW, float maxH, int px) { float lw, lh; GLuint lt; if (logo_fit(b->view.logo, maxW, maxH, &lw, &lh, &lt)) return lh; int n = hero_lay(b)->lyName; return (n < 1 ? 1 : n) * px * 1.04f; } /* (the head's height: what stands over it keeps clear of it) */
 /* a channel's state (LIVE once a stream of it works, Off air when none does) at (x, y); its width */
@@ -1255,7 +1262,7 @@ static void ci_info(Board *b, float a, float ta, float ma) {
   gfx_opacity_push(ta); { float fy = fBase - BL(28), fw = facts_draw(b, &hl->mpL, x, fy, 28, WHITE_A(217), resume && plH ? W - 300 : W, 1);
     if (resume && plH) progress_draw(rtl ? x - fw - 28 : x + fw + 28, fy + text_line_height(28) / 2.0f - 3, 240, it->progress, 1); } gfx_opacity_pop(); /* (Play from Home on: a resumed title's line after its time left, on the same line, leaving the pill its room) */
   gfx_opacity_push(ma);
-  if (dn && !spoil_guard_text(it, dd, x, dTop, dw, dn, dpx, 400, WHITE_A(232), al, dlh)) text_draw_wrapped(dd, x, dTop, dw, dn, dpx, 400, WHITE_A(232), 0, al, dlh); /* (whole: ci_desc_fit; guarded: its story out of focus, as a hidden episode's) */
+  if (dn) text_draw_wrapped(dd, x, dTop, dw, dn, dpx, 400, WHITE_A(232), 0, al, dlh); /* (whole: ci_desc_fit; a guarded title still tells its story, the guard keeps its picture back) */
   if (plH > 0) { gfx_opacity_pop(); play_line(b, it, x, bot - play_h(26), 26, ta, al); gfx_opacity_push(ma); } /* the pill and its hint under the description, always at the same place: their foot on the block's (the trailer: they stay with the title) */
   if (resume && !plH) progress_draw(x, dTop + dn * dlh + 14, 360, it->progress, 1); /* (Play from Home off: under the description, as it always was) */
   gfx_opacity_pop(); gfx_opacity_pop(); }
@@ -1660,9 +1667,8 @@ static void cine_words(const Row *r, int i, const Item *it, float x, float y, fl
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; float pad = 16, sx = rtl ? x + w - pad : x + pad;
   gfx_rrect_v(x, y + h * 0.45f, w, h * 0.55f, CARD_R, BLACK_A(0), BLACK_A(200));
   char lu[512]; logo_src(it, lu, sizeof lu); float lw, lh; GLuint lt;
-  int gwt = spoil_guard_text(it, it->name, sx, y + h - pad - text_line_height(26), w - 2 * pad, 1, 26, 800, WHITE_A(255), al, 0); /* (guarded: its name out of focus, its logo kept away) */
-  if (!gwt && lu[0] && !img_failed(lu) && logo_fit(lu, w * 0.55f, h * 0.3f, &lw, &lh, &lt)) gfx_image(lt, rtl ? sx - lw : sx, y + h - pad - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
-  else if (!gwt) text_draw(it->name, sx, y + h - pad - text_line_height(26), 26, 800, WHITE_A(255), -0.5f, w - 2 * pad, al);
+  if (lu[0] && !img_failed(lu) && logo_fit(lu, w * 0.55f, h * 0.3f, &lw, &lh, &lt)) gfx_image(lt, rtl ? sx - lw : sx, y + h - pad - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
+  else text_draw(it->name, sx, y + h - pad - text_line_height(26), 26, 800, WHITE_A(255), -0.5f, w - 2 * pad, al); /* (its name and its logo stay whole: the guard keeps its art out of focus, never its words) */
   if (r->shape == SH_TOP && i >= 0 && i < 10) { char nb[4]; snprintf(nb, sizeof nb, "%d", i + 1); 
     text_draw(nb, rtl ? x + w - 12 : x + 16, y + 6, 64, 800, BLACK_A(110), -1.0f, 0, al); text_draw(nb, rtl ? x + w - 14 : x + 14, y + 4, 64, 800, WHITE_A(245), -1.0f, 0, al); } } /* (a soft shadow under it: any picture) */
 /* a word of the name starting with one of these (never inside one: "Christopher" is no top) */
@@ -1704,8 +1710,8 @@ static void card_at(const Row *r, const Item *it, const CardPrep *cp, float x, f
     if (ufNameK <= 0.003f) {} else if (nl > 1) text_draw_wrapped(it->name, x + cw / 2, y + ch + 10, nw, 2, px, wt, nc, 0, ALIGN_CENTER, px * 1.18f); else text_draw(it->name, x + cw / 2, y + ch + 10, px, wt, nc, 0, 0, ALIGN_CENTER); }
   else if (r->round) { card_draw_round(it, x, y, cw); text_draw(it->name, x + cw / 2, y + ch + 14, 22, bold ? 700 : 600, bold ? WHITE_A(255) : WHITE_A(200), 0, cw + 8, ALIGN_CENTER); }
   else { int sh = gone ? card_draw_wh(it, x, y, cw, ch, land(r), r->label, 0) : card_draw_prep(it, cp, x, y, cw, ch, land(r), r->label, load);
-    if (!gone) { char gb[600]; float d = cw * 0.17f; if (d < 26) d = 26; if (d > 74) d = 74; /* (the eye as big as a hidden episode's still carries it) */
-      spoil_guard(it, guard_art(r, it, gb, sizeof gb), x, y, cw, ch, CARD_R, d); } /* (a guarded card: the same shade, the same eye, and what guarded it named under it; OK shows it clear) */
+    if (!gone && guard_card(r, it)) { char gb[600]; float d = cw * 0.17f; if (d < 26) d = 26; if (d > 74) d = 74; /* (the eye as big as a hidden episode's still carries it) */
+      spoil_guard(it, guard_art(r, it, gb, sizeof gb), x, y, cw, ch, CARD_R, d); } /* (a guarded card: its art out of focus in its own shape, the same eye, and what guarded it named under it; its name stays whole; OK shows it clear) */
     if (ly == LY_CINEMA && !WIDE(r) && sh >= 0 && strcmp(it->id, LIVE_ALL_ID)) { int in = r->items.n && (uintptr_t)it >= (uintptr_t)r->items.items && (uintptr_t)it < (uintptr_t)(r->items.items + r->items.n); cine_words(r, in ? (int)(it - r->items.items) : -1, it, x, y, cw, ch); } } /* (a stand-in already says its name) */
   if (k != 1) gfx_scale_pop(); }
 static int tr_can(const Row *r);
@@ -2085,8 +2091,8 @@ static void uf_unit(Board *b, Row *r, int ri, int ci, float cy, int active) {
       if (tt < 1) { float tw = UF_SW * RK(r), th = UF_SH * RK(r), ts = uh / th; gfx_opacity_push(1 - tt); gfx_scale_push(ts, ts, cbx + cbw / 2, cy); live_tile(it, cbx + cbw / 2 - tw / 2, cy, tw, th, 3); gfx_scale_pop(); gfx_opacity_pop(); }
       if (tt > 0) { gfx_opacity_push(tt); live_tile(it, cbx, cy, cbw, uh, 2); gfx_opacity_pop(); } }
     gfx_clip_pop(); if (box) { lpk_flush(); hero_live_box(b, R); } }
-  else { char bu[512] = "", pu[512]; int landp = uf_land(it, bu, sizeof bu); sb_poster_of(it, pu, sizeof pu); ArtX *A = uf_art(b, ri, ci); int drew, hold; const CardPrep *cp = WIDE(r) ? row_prep(r, ci, 1, &hold, NULL) : NULL; gfx_clip_push(ax, cy, aw, uh);
-    if (!(landp && ((!strcmp(A->url, bu) && artx_k(A, UF_ART_T) >= 1) || (!A->url[0] && img_loaded(bu)))) && !A->old[0]) { int under = 0; /* (its picture already in on the unit's first frame: it shows at once, nothing under it is asked for) */ /* its landscape picture not in yet (or it has none): never its poster stretched or cropped into the box. A 16:9 row's card: the picture its card showed (the grown card's, else the compact one's), cover-cropped; a poster's: its poster whole at the leading edge, where its card stood, on its own blur filling the box. The landscape picture then fades in over it */
+  else { char bu[512] = "", pu[512]; int landp = uf_land(it, bu, sizeof bu); int gsoft = landp && guard_quiet(it); /* (the content guard: this unit's picture is kept out of focus; its words and its card are told as any other) */ sb_poster_of(it, pu, sizeof pu); ArtX *A = uf_art(b, ri, ci); int drew, hold; const CardPrep *cp = WIDE(r) ? row_prep(r, ci, 1, &hold, NULL) : NULL; gfx_clip_push(ax, cy, aw, uh);
+    if (!gsoft && !(landp && ((!strcmp(A->url, bu) && artx_k(A, UF_ART_T) >= 1) || (!A->url[0] && img_loaded(bu)))) && !A->old[0]) { int under = 0; /* (its picture already in on the unit's first frame: it shows at once, nothing under it is asked for) */ /* its landscape picture not in yet (or it has none): never its poster stretched or cropped into the box. A 16:9 row's card: the picture its card showed (the grown card's, else the compact one's), cover-cropped; a poster's: its poster whole at the leading edge, where its card stood, on its own blur filling the box. The landscape picture then fades in over it */
       if (WIDE(r) && landp) { float asp = 0, k = 0; GLuint t = uf_pic(bu, 640, 360, &asp, &k);
         if (k < 1 && cp && cp->art[0] && img_shaped_loaded(cp->art, (int)UF_WW, (int)UF_WH, CARD_R, 1)) { GLuint st = img_get_shaped(cp->art, (int)UF_WW, (int)UF_WH, CARD_R, 1); if (st) { art_cover(st, UF_WW / UF_WH, ex, cy, ew, uh, R, 0.5f, WHITE_A(255)); under = 1; } } /* (as bright as its card showed it: no dip while the big one comes) */
         if (t && k > 0 && asp > 0) { art_cover(t, asp, ex, cy, ew, uh, R, 0.5f, WHITE_A((int)(255 * k))); under = 1; } }
@@ -2096,7 +2102,8 @@ static void uf_unit(Board *b, Row *r, int ri, int ci, float cy, int active) {
             float fa2 = 0; GLuint bt = WIDE(r) ? uf_frost(pu, 342, 513, &fa2) : uf_frost(pu, (int)UF_SW, (int)UF_SH, &fa2), mw = 64 * s; int g = (int)(255 * 0.55f);
             if (bt && fa2 > 0.003f && mw < pw) { uint32_t B1 = RGBA(g, g, g + 4, (int)(255 * fa2 + 0.5f)); float sx = rtl ? px : px + pw - mw, u0 = (sx - ex) / ew, u1 = (sx + mw - ex) / ew;
               uf_ramp(bt, sx, cy, mw, uh, B1, u0, u1, rtl); } } } } }
-    artxZoom = 0.04f; drew = landp && artx_draw(A, bu, ex, cy, ew, uh, R, 0.5f, 1, UF_ART_T); artxZoom = 0;
+    artxZoom = 0.04f; drew = !gsoft && landp && artx_draw(A, bu, ex, cy, ew, uh, R, 0.5f, 1, UF_ART_T); artxZoom = 0;
+    if (gsoft) { GLuint ts = spoil_soft_tex(bu); if (ts) gfx_image(ts, ex, cy, ew, uh, R, WHITE_A(255), 0, 0, 1, 1); drew = 1; } /* (the guard: the unit's own picture out of focus, its words, its card and its marks whole) */
     if (!landp) drew = 0;
     float sa = aw >= UF_AW * s * 0.7f && (it->progress > 0 || (cp && cp->left[0])) ? sstep(UF_AW * s * 0.7f, UF_AW * s, aw) : 0; /* (its watching status on the art's foot: there once the art has its width) */
     if (sa > 0.003f) gfx_rrect_v(ex, cy + uh - 150 * s, ew, 150 * s, R, BLACK_A(0), BLACK_A((int)(140 * sa))); /* (a shade at the art's foot only under its watching status, to read it by; never a vignette on every unit) */
@@ -2135,7 +2142,7 @@ static void uf_unit(Board *b, Row *r, int ri, int ci, float cy, int active) {
         if (tot > 0) { char nb[16], cb[16], line[160]; snprintf(nb, sizeof nb, "%d", tot); snprintf(cb, sizeof cb, "%d", nc); snprintf(line, sizeof line, "%s  \xc2\xb7  %s", T1("{n} channels", "n", nb), nc == 1 ? T("1 catalog") : T1("{n} catalogs", "n", cb)); text_draw(line, tx, cy + 194 - 4 + (dn > 0 ? dn : 1) * 28 + 12, 22, 500, WHITE_A(160), 0, 470, al); } }
       int pl = play_pill(b);
       float pTop = 360 - 20 - play_h(24); int mxl = pl ? (int)((pTop - 16 - 190) / 28) : 4; if (mxl > 4) mxl = 4; if (mxl < 1) mxl = 1;
-      if (!chan && v->desc[0]) { int dn; const char *dd = desc_fit(v->desc, 470, mxl, 22, &dn); if (!spoil_guard_text(&b->viewIt, dd, tx, cy + 194 - 4, 470, dn, 22, 400, WHITE_A(205), al, 28)) text_draw_wrapped(dd, tx, cy + 194 - 4, 470, dn, 22, 400, WHITE_A(205), 0, al, 28); } /* (never cut mid-text: desc_fit) */
+      if (!chan && v->desc[0]) { int dn; const char *dd = desc_fit(v->desc, 470, mxl, 22, &dn); if (dd) text_draw_wrapped(dd, tx, cy + 194 - 4, 470, dn, 22, 400, WHITE_A(205), 0, al, 28); } /* (never cut mid-text: desc_fit; its words whole, guarded or not) */
       if (pl) play_line(b, &b->viewIt, tx, cy + pTop, 24, 1, al); /* (at the glass's foot) */
       else if (b->vLeft[0] && !chan && !r->wide) text_draw(b->vLeft, tx, cy + 336 - BL(22), 22, 600, WHITE_A(200), 0, 470, al);
       gfx_scale_pop(); gfx_offset_pop(); gfx_opacity_pop(); gfx_clip_pop(); } }

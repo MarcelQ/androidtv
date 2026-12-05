@@ -378,6 +378,8 @@ static void collapse(int c, int snap) {
 static void bg_follow(void) { D.bgPending = 1; D.bgT = app_now() + (D.zone == 0 ? 0 : 0.32); }
 static void bg_apply(void) {
   D.bgPending = 0; char u[512], alt[512]; const char *src = D.bgKeep[0] ? D.bgKeep : NULL;
+  bg_art_soft(0); /* (core/app.c): a title's page never wears the guard's soft picture, not even the one it keeps from a
+                     guarded hero's backdrop — the guard keeps a card's art back, never the page opened to watch it */
   if (!src) { Item it = meta_item(); if (!it.background[0] && !it.poster[0]) return; src = sb_bg_mid(&it, u, sizeof u); sb_poster_of(&it, alt, sizeof alt); } else alt[0] = 0;
   if (!src || !*src || !strcmp(src, bg_current())) return;
   bg_set(src, 0, alt);
@@ -457,6 +459,8 @@ static void enter(const void *pp) { mkPopJ = -1; mkPopAt = -10; for (int j = 0; 
   if (D.meta) cJSON_Delete(D.meta); D.meta = NULL; if (D.pend) cJSON_Delete(D.pend); D.pend = NULL; free(D.watched); D.watched = NULL;
   memset(&D.tw, 0, sizeof D.tw); D.tgen = tmdb_generation(); D.locDone = 0;
   for (int i = 0; i < D.nseasons; i++) free(D.seasons[i].eps); D.nseasons = 0; D.eps = NULL; D.neps = 0; D.sPending = 0;
+  bg_art_soft(0); /* (see bg_apply): the page's own picture is never soft, and this page may be keeping the exact backdrop
+                     a guarded hero showed — asked for again, it comes back clear */
   D.bgKeep[0] = 0; if (bg_current()[0]) { /* opened from a board showing this title: keep that exact picture */
     char u[512]; sb_bg_mid(&D.p.it, u, sizeof u); if (!strcmp(u, bg_current())) snprintf(D.bgKeep, sizeof D.bgKeep, "%s", u); }
   { char pu[512], lu[512]; sb_poster_of(&D.p.it, pu, sizeof pu); sb_logo_of(&D.p.it, lu, sizeof lu); accent_scope(ID(), pu, lu); snprintf(D.logoUrl, sizeof D.logoUrl, "%s", lu); }

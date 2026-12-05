@@ -35,12 +35,25 @@ int spoil_hidden(const char *seriesId, const char *vid, int watched, const char 
 #define BH 90
 /* a still that cannot be blurred (none, or it never loads): never drawn as hidden, its plain placeholder instead */
 int spoil_blurable(const char *src) { return src && *src && !img_shaped_failed(src, BW, BH, 0, 11); }
+/* the shape a soft copy is made at: the box it is drawn into, in a few honest buckets. The hidden stills' 16:9 stretched
+   a poster tall and showed the wrong part of it (the shape is cropped to cover, so the bucket must be the art's own) */
+static void soft_shape(float w, float h, int *bw, int *bh) {
+  float a = h > 1 ? w / h : 16 / 9.0f;
+  static const float AS[] = { 16 / 9.0f, 4 / 3.0f, 1.0f, 3 / 4.0f, 2 / 3.0f, 9 / 16.0f };
+  static const int SH[] = { 90, 120, 160, 214, 240, 284 };
+  int bi = 0; float best = 1e9f;
+  for (int i = 0; i < (int)(sizeof AS / sizeof *AS); i++) { float d = a > AS[i] ? a / AS[i] : AS[i] / a; if (d < best) { best = d; bi = i; } }
+  *bw = BW; *bh = SH[bi]; }
 void spoil_picture(const char *src, float x, float y, float w, float h, float r) {
-  GLuint t = src && *src ? img_get_shaped(src, BW, BH, 0, 11) : 0; /* blurred once as it decodes: drawn up, soft as a lens out of focus, a little darker */
+  int bw, bh; soft_shape(w, h, &bw, &bh);
+  GLuint t = src && *src ? img_get_shaped(src, bw, bh, 0, 11) : 0; /* blurred once as it decodes: drawn up, soft as a lens out of focus, a little darker */
   if (t) { gfx_image(t, x, y, w, h, r, RGB(178, 178, 186), 0, 0, 1, 1); return; }
-  if (src && *src && !img_shaped_failed(src, BW, BH, 0, 11)) ph_picture(0, x, y, w, h, r, WHITE_A(255)); /* on its way: the waiting glass */
+  if (src && *src && !img_shaped_failed(src, bw, bh, 0, 11)) ph_picture(0, x, y, w, h, r, WHITE_A(255)); /* on its way: the waiting glass */
   else ph_surface(x, y, w, h, r);
 }
+/* the soft copy of a picture, at the box's own shape: for a page's backdrop, which keeps its shading and its glass and
+   only loses its detail (the content guard keeps art out of focus, never words) */
+unsigned spoil_soft_tex(const char *src) { return src && *src ? img_get_shaped(src, BW, BH, 0, 11) : 0; }
 
 /* the mark on a hidden still: a thin crossed eye, white, a soft shade under it so it reads on any blur; nudge (0..1) a
    small peek of it as the focus rests. (hint: no longer drawn) */
@@ -73,22 +86,25 @@ int spoil_guard(const Item *it, const char *src, float x, float y, float w, floa
   int why = GUARD_W_NONE; if (!guard_check(it, NULL, g, &why)) return 0; /* the title is clear: nothing drawn over it */
   double at = guard_reveal_at(it->id); float k = at ? (float)((app_now() - at) / 0.55) : 0; if (k < 0) k = 0; if (k > 1) k = 1;
   if (k >= 1) return 0; float e = 1 - (1 - k) * (1 - k) * (1 - k), a = 1 - e; /* the spoilers' own fade-off, 0.55 s */
-  float mcx = x + w / 2, mcy = y + h / 2 - 6;
   if (spoil_blurable(src)) { gfx_opacity_push(a); spoil_picture(src, x, y, w, h, r); gfx_opacity_pop(); }
   gfx_opacity_push(a);
-  gfx_scale_push(1 + 0.35f * e, 1 + 0.35f * e, mcx, mcy); spoil_mark(mcx, mcy, d, 0, 0); gfx_scale_pop();
-  if (g->why && why != GUARD_W_NONE && w > 150) { int px = (int)(w * 0.075f); if (px < 15) px = 15; if (px > 26) px = 26;
-    char tg[190]; snprintf(tg, sizeof tg, "%s \xc2\xb7 %s", T("Guarded"), T(guard_why_name(why))); /* (a pack says its own name: "Guarded · Pagan holidays") */
-    text_draw(tg, mcx, mcy + d * 0.5f + 14 + text_line_height(px) / 2.0f, px, 700, WHITE_A(228), -0.2f, w - 12, ALIGN_CENTER); }
+  /* its own words, kept whole: smaller letters first, and only when that is not enough two lines of them. The eye and
+     what it says stand as one block in the middle of the art, and clear of a tall poster's name at its foot */
+  char tg[190]; tg[0] = 0; int px = 0, lines = 1; float tw = 0, th = 0;
+  if (g->why && why != GUARD_W_NONE && w > 150) {
+    snprintf(tg, sizeof tg, "%s \xc2\xb7 %s", T("Guarded"), T(guard_why_name(why))); /* (a pack says its own name: "Guarded · Pagan holidays") */
+    px = (int)(w * 0.075f); if (px < 14) px = 14; if (px > 26) px = 26;
+    while (px > 13 && text_width(tg, px, 700, -0.2f) > w - 16) px--;
+    tw = text_width(tg, px, 700, -0.2f); lines = tw > (w - 16) * 1.7f ? 2 : 1;
+    th = lines * text_line_height(px) + (lines > 1 ? px * 0.18f : 0); }
+  float blk = d + (px ? 8 + th : 0);
+  float mcx = x + w / 2, mcy = y + (h - blk) / 2 + d / 2; if (h > w * 1.1f) mcy = y + h * 0.40f;
+  gfx_scale_push(1 + 0.35f * e, 1 + 0.35f * e, mcx, mcy); spoil_mark(mcx, mcy, d, 0, 0);
+  if (px) { float ty = mcy + d / 2 + 8;
+    if (lines > 1) text_draw_wrapped(tg, mcx, ty, w - 16, 2, px, 700, WHITE_A(228), -0.2f, ALIGN_CENTER, px * 1.18f);
+    else text_draw(tg, mcx, ty + text_line_height(px) / 2.0f, px, 700, WHITE_A(228), -0.2f, w - 16, ALIGN_CENTER); }
+  gfx_scale_pop();
   gfx_opacity_pop(); return 1; }
-/* a guarded card's words, out of focus while it guards and whole once it is shown clear, as a hidden episode's are:
-   draws them and returns 1 when it blurred them, 0 when the caller draws them as it normally would */
-int spoil_guard_text(const Item *it, const char *t, float x, float y, float maxW, int maxLines, int px, int weight, uint32_t color, int align, float lineH) {
-  if (!it || !it->id[0] || !t || !*t) return 0;
-  const GuardConf *g = guard_rules(); if (!g->mode) return 0;
-  if (!guard_check(it, NULL, g, NULL)) return 0; /* its words are the title's own */
-  if (guard_reveal_at(it->id)) return 0;
-  spoil_text(t, x, y, maxW, maxLines, px, weight, color, align, lineH); return 1; }
 
 int spoil_text(const char *t, float x, float y, float maxW, int maxLines, int px, int weight, uint32_t color, int align, float lineH) {
   /* made at a quarter of its size (sharp enough to be smooth when drawn up, too small to read once spread) and drawn up

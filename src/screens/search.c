@@ -394,10 +394,10 @@ static void draw(void) {
     if (!S.cs[i].revealAt && in) { double prev = i ? S.cs[i - 1].revealAt : 0; if (!i || prev > 0 || now - S.swapAt > 1.2) S.cs[i].revealAt = fmax(fmax(now, S.born[i]), prev + 0.05); } }
   for (int g = 0; g < S.ngh; g++) { float ga = 1 - (float)((now - S.gh[g].goneAt) / 0.18); if (ga <= 0) continue; /* (leaving: a short fade where it was) */
     gfx_opacity_push(ga); GLuint t = S.gh[g].pu[0] ? img_get_shaped(S.gh[g].pu, 236, 354, 16, 0) : 0; if (t) ph_picture(t, S.gh[g].x, S.gh[g].y, 236, 354, 16, WHITE_A(255)); else ph_surface(S.gh[g].x, S.gh[g].y, 236, 354, 16);
-    int gl = !strcmp(S.gh[g].it.type, "link") || !strcmp(S.gh[g].it.type, "collection"); /* (a guarded title leaving: its shade and its words go out of focus with it, never a clear name on the way out) */
+    int gl = !strcmp(S.gh[g].it.type, "link") || !strcmp(S.gh[g].it.type, "collection"); /* (a guarded title leaving: its art goes out of focus with it; its name stays whole) */
     if (!gl) spoil_guard(&S.gh[g].it, S.gh[g].pu, S.gh[g].x, S.gh[g].y, 236, 354, 16, 40);
-    if (!(gl || spoil_guard_text(&S.gh[g].it, S.gh[g].it.name, rtl ? S.gh[g].x + 236 - 2 : S.gh[g].x + 2, S.gh[g].y + 354 + 12, 232, 1, 25, 600, WHITE_A(217), al, 0)))
-      text_draw(S.gh[g].it.name, rtl ? S.gh[g].x + 236 - 2 : S.gh[g].x + 2, S.gh[g].y + 354 + 12, 25, 600, WHITE_A(217), 0, 232, al); gfx_opacity_pop(); }
+    text_draw(S.gh[g].it.name, rtl ? S.gh[g].x + 236 - 2 : S.gh[g].x + 2, S.gh[g].y + 354 + 12, 25, 600, WHITE_A(217), 0, 232, al);
+    gfx_opacity_pop(); }
   for (int pass = 0; pass < 2; pass++) for (int i = 0; i < S.items.n && i < SMAX; i++) { if ((i == fi) != pass) continue; /* the focused poster last, over its neighbours as it grows */
     float x, y; card_xy(i, &x, &y); const Item *it = &S.items.items[i]; const TmdbLoc *L = is_coll(it) || is_lnk(it) ? NULL : tmdb_loc(it->type, it->id, 1);
     float ba = (float)((now - S.born[i]) / 0.24); if (ba <= 0) continue; ba = ba >= 1 ? 1 : 1 - powf(1 - ba, 2); if (ba < 1) gfx_opacity_push(ba); /* (its own fade, once, after the one before) */
@@ -417,9 +417,9 @@ static void draw(void) {
       gfx_rrect(px, py, w, h, h / 2, BLACK_A(165)); gfx_ring(px, py, w, h, h / 2, 1.2f, WHITE_A(44)); gfx_circle(px + 12 + 4, py + h / 2, 4, ACC2 | 0xff000000u); text_draw(tg, px + 12 + 8 + 8, py + (h - text_line_height(fs)) / 2, fs, 700, WHITE_A(240), 0.2f, 0, ALIGN_LEFT); }
     if (pass && hp > 0 && !is_coll(it)) hold_trace_draw(x, y, 236, 354, 16, ease_apply(EASE_IN_OUT, hp));
     lift_end(lk, x, y, 236, 354, 16);
-    hit_add(x, y, 236, 354 + 12 + 32, res_focus, NULL, i, 0); const char *rn = L && L->name && L->name[0] ? L->name : it->name; /* (guarded: its name out of focus with its poster, whole once it is asked for) */
-    if (is_lnk(it) || is_coll(it) || !spoil_guard_text(it, rn, rtl ? x + 236 - 2 : x + 2, y + 354 + 12, 232, 1, 25, 600, pass ? WHITE_A(255) : WHITE_A(217), al, 0))
-      text_draw(rn, rtl ? x + 236 - 2 : x + 2, y + 354 + 12, 25, 600, pass ? WHITE_A(255) : WHITE_A(217), 0, 232, al); if (ba < 1) gfx_opacity_pop(); }
+    hit_add(x, y, 236, 354 + 12 + 32, res_focus, NULL, i, 0); const char *rn = L && L->name && L->name[0] ? L->name : it->name; /* (its name whole: the guard keeps the poster's picture back, never its title) */
+    text_draw(rn, rtl ? x + 236 - 2 : x + 2, y + 354 + 12, 25, 600, pass ? WHITE_A(255) : WHITE_A(217), 0, 232, al);
+    if (ba < 1) gfx_opacity_pop(); }
 
   gfx_offset_pop(); gfx_opacity_pop(); gfx_clip_pop();
   gfx_offset_pop(); gfx_opacity_pop();
