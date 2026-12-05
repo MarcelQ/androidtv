@@ -438,7 +438,7 @@ static int guard_hero(const Board *b) {
    kept quiet with the hero's (guard_hero) */
 static void fy_guard(const Item *it, float x, float y, float w, float h) {
   char gb[600]; sb_poster_of(it, gb, sizeof gb); float d = w * 0.17f; if (d < 26) d = 26; if (d > 74) d = 74;
-  spoil_guard(it, gb, x, y, w, h, CARD_R, d); }
+  spoil_guard(it, gb, x, y, w, h, CARD_R, d, 0); }
 /* OK on a guarded card: shown clear first, as a hidden episode is on its page (its blur fading off, the eye going), and it
    stays shown clear — its cards, its search result and its trailer agree. A second OK opens it: the way to a title is
    never taken away, only its picture and words kept back until the person asks (core/guard.c keeps that choice by id) */
@@ -1662,10 +1662,15 @@ static float move_x(Row *r, int i, float x, float step, float *fa) {
   float k = t < 0.5f ? 4 * t * t * t : 1 - (-2 * t + 2) * (-2 * t + 2) * (-2 * t + 2) / 2; int o = i < 48 ? r->oldIdx[i] : -1;
   if (o < 0) { if (fa) *fa = k; return x; } float ox = row_x0(r) + o * step - r->moveOff; if (app_rtl()) ox = SB_W - ox - card_w(r); return ox + (x - ox) * k; }
 /* Cinema's card words: the title's logo low in the card's corner over a veil from its foot (its name, bold, without
-   one); a Top 10 its figure in the top corner */
+   one); a Top 10 its figure in the top corner. CINE_BAND states where that foot band begins — the veil, the logo's own
+   height and the room the guard's mark keeps clear (spoil_guard's keep) all read it, so the eye and its words can never
+   stand over a title's logo or name (the defect that put "Guarded · War" across the letters). */
+#define CINE_BAND 0.45f
+static int cine_own(const Row *r, int ly) { return ly == LY_CINEMA && !WIDE(r); }
+static float cine_keep(const Row *r, int ly, float y, float h) { return cine_own(r, ly) ? y + h * CINE_BAND : 0; }
 static void cine_words(const Row *r, int i, const Item *it, float x, float y, float w, float h) {
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; float pad = 16, sx = rtl ? x + w - pad : x + pad;
-  gfx_rrect_v(x, y + h * 0.45f, w, h * 0.55f, CARD_R, BLACK_A(0), BLACK_A(200));
+  gfx_rrect_v(x, y + h * CINE_BAND, w, h * (1 - CINE_BAND), CARD_R, BLACK_A(0), BLACK_A(200));
   char lu[512]; logo_src(it, lu, sizeof lu); float lw, lh; GLuint lt;
   if (lu[0] && !img_failed(lu) && logo_fit(lu, w * 0.55f, h * 0.3f, &lw, &lh, &lt)) gfx_image(lt, rtl ? sx - lw : sx, y + h - pad - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
   else text_draw(it->name, sx, y + h - pad - text_line_height(26), 26, 800, WHITE_A(255), -0.5f, w - 2 * pad, al); /* (its name and its logo stay whole: the guard keeps its art out of focus, never its words) */
@@ -1711,8 +1716,8 @@ static void card_at(const Row *r, const Item *it, const CardPrep *cp, float x, f
   else if (r->round) { card_draw_round(it, x, y, cw); text_draw(it->name, x + cw / 2, y + ch + 14, 22, bold ? 700 : 600, bold ? WHITE_A(255) : WHITE_A(200), 0, cw + 8, ALIGN_CENTER); }
   else { int sh = gone ? card_draw_wh(it, x, y, cw, ch, land(r), r->label, 0) : card_draw_prep(it, cp, x, y, cw, ch, land(r), r->label, load);
     if (!gone && guard_card(r, it)) { char gb[600]; float d = cw * 0.17f; if (d < 26) d = 26; if (d > 74) d = 74; /* (the eye as big as a hidden episode's still carries it) */
-      spoil_guard(it, guard_art(r, it, gb, sizeof gb), x, y, cw, ch, CARD_R, d); } /* (a guarded card: its art out of focus in its own shape, the same eye, and what guarded it named under it; its name stays whole; OK shows it clear) */
-    if (ly == LY_CINEMA && !WIDE(r) && sh >= 0 && strcmp(it->id, LIVE_ALL_ID)) { int in = r->items.n && (uintptr_t)it >= (uintptr_t)r->items.items && (uintptr_t)it < (uintptr_t)(r->items.items + r->items.n); cine_words(r, in ? (int)(it - r->items.items) : -1, it, x, y, cw, ch); } } /* (a stand-in already says its name) */
+      spoil_guard(it, guard_art(r, it, gb, sizeof gb), x, y, cw, ch, CARD_R, d, cine_keep(r, ly, y, ch)); } /* (a guarded card: its art out of focus in its own shape, the same eye, and what guarded it named under it; its name stays whole; OK shows it clear) */
+    if (cine_own(r, ly) && sh >= 0 && strcmp(it->id, LIVE_ALL_ID)) { int in = r->items.n && (uintptr_t)it >= (uintptr_t)r->items.items && (uintptr_t)it < (uintptr_t)(r->items.items + r->items.n); cine_words(r, in ? (int)(it - r->items.items) : -1, it, x, y, cw, ch); } } /* (a stand-in already says its name) */
   if (k != 1) gfx_scale_pop(); }
 static int tr_can(const Row *r);
 /* the trailer's card at full growth, from the poster at rest (fx: its left, already mirrored; cy: its top): 16:9, a little

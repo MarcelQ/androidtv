@@ -661,9 +661,10 @@ void app_clock_top(void) { extern int welcome_covers(void); if (splash_signed_in
 /* ---- the backdrop: two layers, the new one fades in over the old (never a dip to black) ---- */
 #define BGW 1280
 #define BGH 720
-typedef struct { char url[512]; GLuint tex; float aspect; GfxTarget baked; char bakedUrl[512]; int mode, bakedMode, bakedRtl, bakedOk, soft, bakedSoft; } BgLayer; /* baked = the picture with its shading, made once per change */
+typedef struct { char url[512]; GLuint tex; float aspect; GfxTarget baked; char bakedUrl[512]; int mode, bakedMode, bakedRtl, bakedOk, soft, bakedSoft; } BgLayer; /* baked = the picture with its shading, made once per change; bakedSoft = whether the blur of the content guard was in it (the page keeps its soft copy separately: bgSoftTex) */
 static BgLayer bgL[2]; static int bgTop;        /* bgL[bgTop] is above */
 static int bgSoftWant;                          /* the content guard: the page's picture kept out of focus (its title guards), its words and its glass as they are */
+static double bgSoftWait;                       /* since when a guarded page is waiting for a new backdrop's own blur (bg_soft_wait, below) */
 static Timer1 bgFade; static int bgFadingIn, bgFadingOut;
 static char bgCur[512], bgWant[512], bgAlt[512]; static double bgNotBefore; static int bgWaiting;
 static int bgMode;                              /* 0 = the main pages' shading, 1 = a title page's */
@@ -684,7 +685,7 @@ void bg_set(const char *u, int delayMs, const char *alt) {
   if (!u || !*u) { if (bgCur[0] || bgWaiting) bg_clear(); return; }
   if (!strcmp(u, bgCur)) { if (bgWaiting && strcmp(bgWant, bgCur)) bgWaiting = 0; return; } /* back on the one shown (A, B, A quickly): the B still on its way must not land after (a change of shading of A itself stays) */
   if (bgWaiting && !strcmp(u, bgWant)) return;
-  snprintf(bgWant, sizeof bgWant, "%s", u); snprintf(bgAlt, sizeof bgAlt, "%s", alt ? alt : ""); bgNotBefore = NOW + delayMs / 1000.0; bgWaiting = 1;
+  snprintf(bgWant, sizeof bgWant, "%s", u); snprintf(bgAlt, sizeof bgAlt, "%s", alt ? alt : ""); bgNotBefore = NOW + delayMs / 1000.0; bgWaiting = 1; bgSoftWait = 0; /* (and a guarded page's wait for this picture's own blur starts over) */
 }
 static unsigned bgGen; /* bumps each time a new backdrop takes over */
 static void bg_show(const char *u, GLuint tex, float aspect) {
@@ -704,9 +705,18 @@ static int bgBakeBroken;                                  /* the driver cannot d
    Home, Discover and a title's page; the library, live channels and search never do (core/guard.c is what decides) */
 void bg_art_soft(int soft) {
   if (bgSoftWant == soft) return;
-  bgSoftWant = soft; bgGen++;
+  bgSoftWant = soft; bgGen++; bgSoftWait = 0; /* (a page that has just started or stopped wanting a soft picture: its wait for the next one's blur starts over) */
   for (int i = 0; i < 2; i++) { bgL[i].soft = soft; if (bgL[i].url[0]) { bgL[i].bakedOk = 0; bgL[i].bakedUrl[0] = 0; } } /* (both, so a fade never shows the other kind) */ }
-static int bg_baked_current(const BgLayer *l) { return !bgBakeBroken && l->bakedOk && !strcmp(l->bakedUrl, l->url) && l->bakedMode == l->mode && l->bakedRtl == app_rtl(); }
+static int bg_baked_current(const BgLayer *l) { return !bgBakeBroken && l->bakedOk && !strcmp(l->bakedUrl, l->url) && l->bakedMode == l->mode && l->bakedSoft == l->soft && l->bakedRtl == app_rtl(); }
+/* the guard's page waiting for a new backdrop's own soft copy: the fetch and the blur are an image-cache entry of their
+   own, so without this a title change fades in sharp full-screen art for as long as the blur takes, and the cross-fade
+   carries one soft and one sharp picture at once. The wait is bounded (2.5 s): after that the picture is shown and
+   bg_picture keeps the page at its colour and shading until the blur arrives — never the sharp art. (Asked here every
+   frame, which is what puts the soft copy in the queue.) */
+static int bg_soft_wait(const char *u) {
+  if (!bgSoftWant || !u[0] || spoil_soft_ready(u)) { bgSoftWait = 0; return 0; }
+  if (!bgSoftWait) bgSoftWait = NOW;
+  return NOW - bgSoftWait > 2.5 ? 0 : 1; }
 void bg_tick(float dt) {
   if (timer_tick(&bgFade, dt) >= 1 && !bgFade.on && (bgFadingIn || bgFadingOut)) {
     if (bgFadingOut) { bgL[0].url[0] = bgL[1].url[0] = 0; bgL[0].tex = bgL[1].tex = 0; }
@@ -715,7 +725,7 @@ void bg_tick(float dt) {
   if (bgWaiting) {
     float aspect; img_urgent(bgWant, BGW, BGH); GLuint tex = img_get(bgWant, BGW, BGH, &aspect); /* decoded before anything asked after it */
     /* a crossfade running plays out first (cut short, its picture jumped in whole): the newest wanted follows it */
-    if (tex) { if (NOW >= bgNotBefore && !(bgFade.on && bgFadingIn)) { bgWaiting = 0; bg_show(bgWant, tex, aspect); } }
+    if (tex) { if (NOW >= bgNotBefore && !(bgFade.on && bgFadingIn) && !bg_soft_wait(bgWant)) { bgWaiting = 0; bg_show(bgWant, tex, aspect); } }
     else if (img_failed(bgWant)) { if (bgAlt[0] && strcmp(bgAlt, bgWant)) { snprintf(bgWant, sizeof bgWant, "%s", bgAlt); bgAlt[0] = 0; } else { bgWaiting = 0; bgCur[0] = 0; bg_fade_away(); } }
   }
   /* the shown pictures stay asked for (kept from eviction): the player opens on the same picture at the same size, and
@@ -770,14 +780,27 @@ static void vig_draw(int mode, uint32_t c, float yMax) {
       gfx_alpha_tex_uv(t, x0, y0, x1 - x0, y1 - y0, c, x0 / SB_W, y0 / SB_H, x1 / SB_W, y1 / SB_H); tx = e; } }
 }
 static void bg_shading(int mode, float alpha) { vig_draw(mode, RGBA(12, 11, 17, (int)(255 * alpha + .5f)), SB_H); }
-static void bg_picture(const BgLayer *l, float alpha) {
+/* the page's own soft copy, held as one picture: while a guarded title's soft copy is still being made, the page holds on
+   to the last soft one it showed (the title it is crossfading from) rather than falling back to the sharp picture — that
+   jump to sharp art in the middle of a title change was the defect. `own` says whether what is in hand is this layer's own
+   picture, which is the only thing a bake may be marked with. */
+static GLuint bgSoftTex; static char bgSoftUrl[512];
+static GLuint bg_soft_get(const BgLayer *l, int *own) {
+  GLuint s = l->url[0] ? spoil_soft_tex(l->url) : 0;
+  if (s) { snprintf(bgSoftUrl, sizeof bgSoftUrl, "%s", l->url); bgSoftTex = s; *own = 1; return s; }
+  if (bgSoftTex && bgSoftUrl[0] && strcmp(bgSoftUrl, l->url)) {          /* (asked for again here, so the picture cache does not let go of what is still being drawn) */
+    GLuint p = spoil_soft_tex(bgSoftUrl); if (p) { bgSoftTex = p; *own = 0; return p; } }
+  bgSoftTex = 0; bgSoftUrl[0] = 0; *own = 0; return 0; }
+static int bg_picture(BgLayer *l, float alpha) {                              /* 1: what was drawn is this layer's own picture */
   if (l->soft) { /* the content guard's page: the same picture, its detail gone (the very shape a hidden still is made at, drawn up
      over the page). Everything else stays as it was: the shading, the glass over it, the title's words and its story */
-    GLuint s = l->url[0] ? spoil_soft_tex(l->url) : 0;
-    if (s) { gfx_image(s, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * 0.86f * alpha + 0.5f)), 0, 0, 1, 1); return; } }
-  if (!l->tex || l->aspect <= 0) return;
+    int own = 0; GLuint s = bg_soft_get(l, &own);
+    if (s) { gfx_image(s, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * 0.86f * alpha + 0.5f)), 0, 0, 1, 1); return own; }
+    return 0; }                                                              /* nothing soft to show yet: the page's colour and its shading, never the sharp picture */
+  if (!l->tex || l->aspect <= 0) return 0;
   float u0, v0, u1, v1; img_cover_uv(l->aspect, SB_W / SB_H, 1, &u0, &v0, &u1, &v1);
   gfx_image(l->tex, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * 0.86f * alpha + 0.5f)), u0, v0, u1, v1);
+  return 1;
 }
 /* a still backdrop as the pages draw theirs (a picture of a page: the guide's): the page's colour, the picture at its
    strength, the shading of a main page (detail 0) or a title page (1) */
@@ -790,12 +813,14 @@ float bg_shade_at(int detail, float u, float v) { return vig_at(detail ? 1 : 0, 
 static int bg_bake(BgLayer *l) {
   if (bgBakeBroken) return 0;
   if (bg_baked_current(l)) return 1;
-  if (!l->tex) return l->bakedOk && !strcmp(l->bakedUrl, l->url); /* the picture is reloading: the last bake of it stays */
+  if (!l->url[0]) return 0;
+  if (!l->tex && !l->soft) return l->bakedOk && !strcmp(l->bakedUrl, l->url); /* the picture is reloading: the last bake of it stays */
   if (!l->baked.fbo && !gfx_target_create(&l->baked, BGW, BGH)) { bgBakeBroken = 1; return 0; }
   gfx_target_begin(&l->baked, PAGE);
-  bg_picture(l, 1); bg_shading(l->mode, 1);
+  int own = bg_picture(l, 1); bg_shading(l->mode, 1);
   gfx_target_end();
-  snprintf(l->bakedUrl, sizeof l->bakedUrl, "%s", l->url); l->bakedMode = l->mode; l->bakedRtl = app_rtl(); l->bakedOk = 1;
+  if (l->soft && !own) return 0;                                       /* the soft copy of this title is still on its way: what was drawn is a soft picture of another moment, and is never kept as though it were this one's */
+  snprintf(l->bakedUrl, sizeof l->bakedUrl, "%s", l->url); l->bakedMode = l->mode; l->bakedRtl = app_rtl(); l->bakedSoft = l->soft; l->bakedOk = 1;
   return 1;
 }
 /* an opaque panel that holds still (the card menu, the streams sheet) says where it is, for the next frame: the
@@ -815,7 +840,7 @@ static void bg_baked_draw(GLuint tex, float alpha) {
 static void bg_layer_draw(BgLayer *l, float alpha) {
   if (!l->url[0]) return;
   if (bg_bake(l)) { bg_baked_draw(l->baked.tex, alpha); return; }
-  if (l->tex) { bg_picture(l, alpha); bg_shading(l->mode, alpha); } /* no offscreen drawing: shaded as drawn */
+  if (l->tex || l->soft) { bg_picture(l, alpha); bg_shading(l->mode, alpha); } /* no offscreen drawing: shaded as drawn (a soft page draws even before its sharp copy is in: its blur is what is asked for) */
 }
 /* Home's own face (board_bg_face, asked once a frame): Unfold puts its flat page over it */
 static BgFace bg_face(void) { static BgFace f; static unsigned fr = ~0u; if (fr != FRAME) { fr = FRAME; board_bg_face(&f); } return f; }
@@ -830,7 +855,7 @@ static void bg_full_layer(BgLayer *l, float alpha, float bk) { (void)bk; bg_laye
 unsigned bg_glass_tex(float *alpha) {
   BgLayer *l = &bgL[bgTop]; if (!l->url[0]) return 0;
   float k = bgFade.on ? 1 - powf(1 - timer_x(&bgFade), 2) : 1; if (alpha) *alpha = bgFadingOut ? 1 - k : 1;
-  return bg_baked_current(l) || (l->bakedOk && !strcmp(l->bakedUrl, l->url)) ? l->baked.tex : 0;
+  return bg_baked_current(l) || (l->bakedOk && !strcmp(l->bakedUrl, l->url) && l->bakedSoft == l->soft) ? l->baked.tex : 0;
 }
 unsigned app_bg_gen(void) { return bgGen; }
 int app_bg_pending(void) { return bgWaiting; } /* a new backdrop is on its way (asked, not shown yet) */
@@ -1241,16 +1266,19 @@ static GfxTarget lgF[3]; static int lgFOk, lgFWant; /* the same, the whole page 
    second offscreen picture inside this one) */
 static void lg_layer(BgLayer *l, float a) {
   if (a <= 0.002f || !l->url[0]) return;
-  if (l->bakedOk && !strcmp(l->bakedUrl, l->url)) { gfx_image(l->baked.tex, 0, 0, SB_W, LG_H, 0, WHITE_A((int)(255 * a + 0.5f)), 0, 1, 1, 1 - LG_H / SB_H); return; } /* the picture as it shows, shading and all: the glass is as dark as what is behind it */
+  if (l->bakedOk && !strcmp(l->bakedUrl, l->url) && l->bakedSoft == l->soft) { gfx_image(l->baked.tex, 0, 0, SB_W, LG_H, 0, WHITE_A((int)(255 * a + 0.5f)), 0, 1, 1, 1 - LG_H / SB_H); return; } /* the picture as it shows, shading and all: the glass is as dark as what is behind it */
+  if (l->soft) { int own = 0; GLuint s = bg_soft_get(l, &own); /* the guard's page: what the glass bends is what the page really shows — its blur, never the sharp picture it is keeping out of focus */
+    if (s) gfx_image(s, 0, 0, SB_W, LG_H, 0, WHITE_A((int)(255 * a + 0.5f)), 0, 0, 1, LG_H / SB_H);
+    return; }
   if (l->tex && l->aspect > 0) { float u0, v0, u1, v1; img_cover_uv(l->aspect, SB_W / SB_H, 0, &u0, &v0, &u1, &v1); /* the picture itself, unshaded: the glass takes the backdrop's own colours (the page darkens its top for the words) */
     gfx_image(l->tex, 0, 0, SB_W, LG_H, 0, WHITE_A((int)(255 * a + 0.5f)), u0, v0, u1, v0 + (v1 - v0) * (LG_H / SB_H)); return; }
-  if (!l->bakedOk || strcmp(l->bakedUrl, l->url)) return;
+  if (!l->bakedOk || strcmp(l->bakedUrl, l->url) || l->bakedSoft != l->soft) return;
   gfx_image(l->baked.tex, 0, 0, SB_W, LG_H, 0, WHITE_A((int)(255 * a + 0.5f)), 0, 1, 1, 1 - LG_H / SB_H); }
 /* a backdrop layer over the whole page as it shows (its shaded copy, or the picture and its shading drawn): never a bake here */
 static void lg_full_layer(BgLayer *l, float a) {
   if (a <= 0.002f || !l->url[0]) return;
-  if (l->bakedOk && !strcmp(l->bakedUrl, l->url)) { gfx_image(l->baked.tex, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * a + 0.5f)), 0, 1, 1, 0); return; }
-  if (l->tex) { bg_picture(l, a); bg_shading(l->mode, a); } }
+  if (l->bakedOk && !strcmp(l->bakedUrl, l->url) && l->bakedSoft == l->soft) { gfx_image(l->baked.tex, 0, 0, SB_W, SB_H, 0, WHITE_A((int)(255 * a + 0.5f)), 0, 1, 1, 0); return; }
+  if (l->tex || l->soft) { bg_picture(l, a); bg_shading(l->mode, a); } }
 static void lg_bake(void) {
   int W = 960, H = 56, bw = 480, bh = 28; /* half size, lightly blurred: the glass shows the picture, softened, so its lens has something to bend */
   int sw[3] = { W, bw, bw }, sh[3] = { H, bh, bh };

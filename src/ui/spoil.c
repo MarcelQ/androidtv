@@ -54,6 +54,9 @@ void spoil_picture(const char *src, float x, float y, float w, float h, float r)
 /* the soft copy of a picture, at the box's own shape: for a page's backdrop, which keeps its shading and its glass and
    only loses its detail (the content guard keeps art out of focus, never words) */
 unsigned spoil_soft_tex(const char *src) { return src && *src ? img_get_shaped(src, BW, BH, 0, 11) : 0; }
+/* whether a page may show a picture whose soft copy is not in yet: 1 when it is in hand, and when it can never come
+   because the fetch itself failed — in that case there is no sharp art to keep back either */
+int spoil_soft_ready(const char *src) { return !src || !*src || spoil_soft_tex(src) != 0 || img_shaped_failed(src, BW, BH, 0, 11) != 0; }
 
 /* the mark on a hidden still: a thin crossed eye, white, a soft shade under it so it reads on any blur; nudge (0..1) a
    small peek of it as the focus rests. (hint: no longer drawn) */
@@ -80,7 +83,7 @@ void spoil_reveal_over(const char *vid, const char *src, float x, float y, float
 /* the person's rules, read once a breath rather than once a card (a board draws some forty of them, every frame) */
 static GuardConf gc_frame; static double gcAt; static int gcHave;
 static const GuardConf *guard_rules(void) { double n = app_now(); if (!gcHave || n - gcAt > 0.05) { guard_conf(&gc_frame); gcAt = n; gcHave = 1; } return &gc_frame; }
-int spoil_guard(const Item *it, const char *src, float x, float y, float w, float h, float r, float d) {
+int spoil_guard(const Item *it, const char *src, float x, float y, float w, float h, float r, float d, float keep) {
   if (!it || !it->id[0]) return 0;
   const GuardConf *g = guard_rules(); if (!g->mode) return 0;
   int why = GUARD_W_NONE; if (!guard_check(it, NULL, g, &why)) return 0; /* the title is clear: nothing drawn over it */
@@ -89,7 +92,9 @@ int spoil_guard(const Item *it, const char *src, float x, float y, float w, floa
   if (spoil_blurable(src)) { gfx_opacity_push(a); spoil_picture(src, x, y, w, h, r); gfx_opacity_pop(); }
   gfx_opacity_push(a);
   /* its own words, kept whole: smaller letters first, and only when that is not enough two lines of them. The eye and
-     what it says stand as one block in the middle of the art, and clear of a tall poster's name at its foot */
+     what it says stand as one block in the room that is the guard's: the whole art, or the art down to where the caller's
+     band begins — a Cinema card's foot belongs to the title's own logo and name, and the guard's mark never stands over
+     a title's name */
   char tg[190]; tg[0] = 0; int px = 0, lines = 1; float tw = 0, th = 0;
   if (g->why && why != GUARD_W_NONE && w > 150) {
     snprintf(tg, sizeof tg, "%s \xc2\xb7 %s", T("Guarded"), T(guard_why_name(why))); /* (a pack says its own name: "Guarded · Pagan holidays") */
@@ -97,8 +102,15 @@ int spoil_guard(const Item *it, const char *src, float x, float y, float w, floa
     while (px > 13 && text_width(tg, px, 700, -0.2f) > w - 16) px--;
     tw = text_width(tg, px, 700, -0.2f); lines = tw > (w - 16) * 1.7f ? 2 : 1;
     th = lines * text_line_height(px) + (lines > 1 ? px * 0.18f : 0); }
+  float top = y, bot = keep > y && keep < y + h ? keep : y + h;           /* the band, when the caller named one */
+  float room = bot - top;
+  if (room < 24) bot = y + h, room = h;                                   /* (a band that would leave no room at all: keep the card's whole art rather than no mark) */
+  if (px && d + 8 + th > room) px = 0, th = 0;                            /* the words give way before the eye does */
   float blk = d + (px ? 8 + th : 0);
-  float mcx = x + w / 2, mcy = y + (h - blk) / 2 + d / 2; if (h > w * 1.1f) mcy = y + h * 0.40f;
+  if (blk > room) { d = room * 0.62f; blk = d; }                          /* and the eye shrinks with what is left: it is the soft art itself that says a card is guarded */
+  float mcx = x + w / 2, mcy = top + (room - blk) / 2 + d / 2;
+  if (!(keep > y && keep < y + h) && h > w * 1.1f) mcy = y + h * 0.40f;   /* a tall poster's own place, when nothing else owns its foot */
+  if (d < 12) { gfx_opacity_pop(); return 1; }                            /* no room for even the eye: the soft art stands for it */
   gfx_scale_push(1 + 0.35f * e, 1 + 0.35f * e, mcx, mcy); spoil_mark(mcx, mcy, d, 0, 0);
   if (px) { float ty = mcy + d / 2 + 8;
     if (lines > 1) text_draw_wrapped(tg, mcx, ty, w - 16, 2, px, 700, WHITE_A(228), -0.2f, ALIGN_CENTER, px * 1.18f);
