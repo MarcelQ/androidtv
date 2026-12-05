@@ -74,27 +74,42 @@ static void pg_of(const T *x, ParGuide *g) {
   memset(g, 0, sizeof *g);
   for (int c = 0; c < PG_CATS; c++) if (x->lv[c]) { g->cat[g->n] = c; g->lvl[g->n++] = x->lv[c]; } }
 
-/* one pass: how the guard's verdicts compare with the labels, and for the mistakes what said so. The source of a
-   mistake is found by weighing the same card twice — once with no genre blocked, once with the genres on: what
-   guards only in the second was the genre's doing (the current code names a blocked genre as its category, so the
-   reason alone cannot tell a report from a genre) */
+/* one source on its own, everything else asleep: what a report alone, the words alone or the blocked genres alone
+   would do with this card. The reason the guard names cannot tell these apart (a blocked genre reports itself as its
+   category, and a pack that reaches the line names itself over a report that was there first), so the mistakes are
+   attributed by asking each source alone rather than by reading the tag. Each probe is weighed under its own id: the
+   verdict cache keys on the id, and a words-only probe in the pass that blocks no genre is otherwise the very config
+   the pass itself just weighed, cache entry and all */
+static int alone(const T *x, int lvl, const char *genres, int useR, int useW, int useG, const char **who) {
+  ParGuide g; pg_of(x, &g);
+  GuardConf c = cf(lvl, useG ? genres : "");
+  if (!useW) c.text = 0;
+  const ParGuide *pg = useR && g.n ? &g : NULL;
+  Item q; memcpy(&q, &x->it, sizeof q);
+  size_t l = strlen(q.id); if (l + 2 < sizeof q.id) { q.id[l] = (char)('r' + useG * 2 + useW); q.id[l + 1] = 0; }
+  int w = GUARD_W_NONE, v = guard_check(&q, pg, &c, &w);
+  if (who) *who = v ? (useR ? "the report" : useW ? guard_why_name(w) : "the genre") : "";
+  return v;
+}
+
+/* one pass: how the guard's verdicts compare with the labels, and for the mistakes which sources could have said so */
 static void pass(const char *what, const char *genres) {
   printf("== %s\n", what);
-  printf("   %-9s %8s %8s %8s   of the wrongly guarded: report, words, genre\n", "", "guarded", "wrong", "missed");
+  printf("   %-9s %8s %8s %8s   wrongly guarded on: report, words, genre\n", "", "guarded", "wrong", "missed");
   for (int lv = 0; lv < 3; lv++) {
     int guarded = 0, wrong = 0, missed = 0, wrep = 0, wword = 0, wgen = 0, unk = 0, unkg = 0;
     for (int i = 0; i < n; i++) {
       ParGuide g; pg_of(&t[i], &g);
-      GuardConf a = cf(lv, ""), b = cf(lv, genres);
-      int wa = GUARD_W_NONE, wb = GUARD_W_NONE;
-      int ga = guard_check(&t[i].it, g.n ? &g : NULL, &a, &wa);
-      int gb = genres && *genres ? guard_check(&t[i].it, g.n ? &g : NULL, &b, &wb) : ga;
-      int got = ga || gb;                                     /* what the person's rules actually do with this card */
-      int want = t[i].want <= lv;                             /* and what a parent asked for at this strictness */
+      GuardConf c = cf(lv, genres);
+      int w = GUARD_W_NONE;
+      int got = guard_check(&t[i].it, g.n ? &g : NULL, &c, &w);   /* what the person's rules do with this card */
+      int want = t[i].want <= lv;                                 /* and what a parent asked for at this strictness */
       if (got) guarded++;
       if (got && !want) {
-        wrong++;
-        if (!ga) wgen++; else if (wa >= PG_CATS) wword++; else wrep++;
+        wrong++;                                                  /* a source is counted when it guards on its own */
+        if (alone(&t[i], lv, genres, 1, 0, 0, NULL)) wrep++;
+        if (alone(&t[i], lv, genres, 0, 1, 0, NULL)) wword++;
+        if (genres && *genres && alone(&t[i], lv, genres, 0, 0, 1, NULL)) wgen++;
       }
       if (!got && want) missed++;
       if (!has_report(&t[i])) { unk++; if (got) unkg++; }
@@ -105,15 +120,17 @@ static void pass(const char *what, const char *genres) {
     if (getenv("SB_CORPUS_LIST")) {
       for (int i = 0; i < n; i++) {
         ParGuide g; pg_of(&t[i], &g);
-        GuardConf a = cf(lv, ""), b = cf(lv, genres);
-        int wa = GUARD_W_NONE, wb = GUARD_W_NONE;
-        int ga = guard_check(&t[i].it, g.n ? &g : NULL, &a, &wa);
-        int gb = genres && *genres ? guard_check(&t[i].it, g.n ? &g : NULL, &b, &wb) : ga;
-        int got = ga || gb, want = t[i].want <= lv;
+        GuardConf c = cf(lv, genres);
+        int w = GUARD_W_NONE;
+        int got = guard_check(&t[i].it, g.n ? &g : NULL, &c, &w), want = t[i].want <= lv;
         if (got == want) continue;
-        printf("               %-9s %-26s lv=%d%d%d%d%d want=%d got=%s by %s\n", t[i].it.id, t[i].it.name,
-          t[i].lv[0], t[i].lv[1], t[i].lv[2], t[i].lv[3], t[i].lv[4], t[i].want, got ? "guarded" : "clear",
-          !got ? "—" : (!ga ? "genre" : wa >= PG_CATS ? guard_why_name(wa) : "the report"));
+        const char *a = "", *b = "", *cc = "";
+        if (got) { alone(&t[i], lv, genres, 1, 0, 0, &a); alone(&t[i], lv, genres, 0, 1, 0, &b);
+          if (genres && *genres) alone(&t[i], lv, genres, 0, 0, 1, &cc); }
+        char by[160]; snprintf(by, sizeof by, "%s%s%s%s", *a ? a : "nothing alone", *b ? " + " : "", b,
+          *cc ? " + the genre" : "");
+        printf("               %-9s %-26s want=%d got=%s   by %s\n", t[i].it.id, t[i].it.name, t[i].want,
+          got ? "guarded" : "clear", by);
       }
     }
   }

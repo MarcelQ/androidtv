@@ -79,14 +79,14 @@ int main(void) {
     Item it4 = mk("Another Drama", "", NULL); GuardConf onlyNud = cf(2, 0); onlyNud.cats = 1 << PG_NUDITY;
     CHECK(verdict(&it4, &pgMod, &onlyNud) == 0); }                   /* violence off: its guide says nothing to the guard */
 
-  /* --- the packs over name and summary --- */
-  { Item it = mk("A Death in the Family", "a quiet village story", NULL); /* one hint, in the name */
+  /* --- the packs over name and summary: what a word says depends on where it stands and what stands next to it --- */
+  { Item it = mk("A Death in the Family", "a quiet village story", NULL); /* one hint, in the title itself */
     GuardConf g = cf(2, 0), b = cf(2, 1), s = cf(2, 2);
     CHECK(verdict(&it, NULL, &g) == 0); CHECK(verdict(&it, NULL, &b) == 0); CHECK(verdict(&it, NULL, &s) == 1); }
-  { Item it = mk("Vengeance", "a story of revenge and one bully", NULL); /* two hints: full marks */
-    CHECK(verdict(&it, NULL, &(GuardConf){0}) == 0);
-    GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 1); }
-  { Item it = mk("The Killer", "", NULL);                            /* one strong word guards at balanced */
+  { Item it = mk("Vengeance", "a story of revenge and one bully", NULL); /* two hints in one thought: a moderate title, not an explicit one */
+    GuardConf g = cf(2, 0), b = cf(2, 1);
+    CHECK(verdict(&it, NULL, &g) == 0); CHECK(verdict(&it, NULL, &b) == 1); }
+  { Item it = mk("The Killer", "", NULL);                            /* a title that calls itself that says it about itself */
     GuardConf g = cf(2, 0), b = cf(2, 1);
     CHECK(verdict(&it, NULL, &g) == 0); CHECK(verdict(&it, NULL, &b) == 1); }
   { Item it = mk("Office Life", "meetings, memos, a printer", NULL); /* nothing in it */
@@ -94,44 +94,77 @@ int main(void) {
     GuardConf s = cf(2, 2); CHECK(verdict(&it, NULL, &s) == 0); }
   { Item it = mk("The Sexist Hour", "a satire about sexism", NULL);  /* whole words: "sexist" is not "sex" */
     GuardConf s = cf(2, 2); CHECK(verdict(&it, NULL, &s) == 0); }
-  { Item it = mk("Uncut", "a KILLER and his knife", NULL);           /* no case; two words across the case */
+  { Item it = mk("Plain Film", "a man who kills", NULL);             /* one word dropped in a blurb: thin, and thin alone carries nothing */
+    GuardConf b = cf(2, 1), s = cf(2, 2);
+    CHECK(verdict(&it, NULL, &b) == 0); CHECK(verdict(&it, NULL, &s) == 0); }
+  { Item it = mk("Uncut", "a KILLER and his knife", NULL);           /* no case; two words agreeing in one thought are a claim */
     GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 1); }
-  { Item it = mk("Lovers", "a romance, more romance, so much romance", NULL); /* the same word again is still one hint */
-    GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 0);
-    GuardConf s = cf(2, 2); CHECK(verdict(&it, NULL, &s) == 1); }
+  { Item it = mk("Lovers", "a romance, more romance, so much romance", NULL); /* the same word again is still one hint, and a thin one */
+    GuardConf g = cf(2, 0), b = cf(2, 1), s = cf(2, 2);
+    CHECK(verdict(&it, NULL, &g) == 0); CHECK(verdict(&it, NULL, &b) == 0); CHECK(verdict(&it, NULL, &s) == 0); }
+  { Item it = mk("The Affair", "", NULL);                            /* a hint in the title: not nothing, and not much */
+    GuardConf b = cf(2, 1), s = cf(2, 2);
+    CHECK(verdict(&it, NULL, &b) == 0); CHECK(verdict(&it, NULL, &s) == 1); }
+  { Item it = mk("Plain Talk", "there is no killing and no blood in it", NULL); /* the sentence takes the word back */
+    GuardConf s = cf(2, 2); CHECK(verdict(&it, NULL, &s) == 0); }
   { Item it = mk("Words", "a murder plain", NULL); GuardConf b = cf(2, 1); b.text = 0;
     CHECK(verdict(&it, NULL, &b) == 0); }                            /* the words are not read: the packs sleep */
   { Item it = mk("Tales", "guns and a war", NULL); GuardConf b = cf(2, 0); b.themes = 1 << GT_DRUGS;
-    CHECK(verdict(&it, NULL, &b) == 0); }                            /* only the packs the user turned on look */
+    CHECK(verdict(&it, NULL, &b) == 0); }                            /* only the packs the person turned on look */
 
-  /* --- the holiday pack (Christmas, Halloween and their like) --- */
-  { Item it = mk("A Christmas Tale", "", NULL);                       /* one holiday word: strong, but a single one */
+  /* --- the asset's phrases: two words near each other say what neither says alone. The pair's words need not be in the
+     pack — the pair is the thought — and how far apart they may sit is written with them ---- */
+  { Item it = mk("Velvet Archive", "it contains graphic violence", NULL); /* "graphic violence": severe, from the words alone */
+    GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 1); }
+  { Item it = mk("Velvet Archive II", "it contains graphic, long winded violence", NULL); /* too far apart: the pair is not there */
+    GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 0); }
+  { Item it = mk("Graphic", "a long film about violence", NULL); /* the two words are in different texts: not one thought */
+    GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 0); }
+  { Item it = mk("School Picture Day", "a film about a school shooting", NULL);   /* the pair says it, and the pair names the pack */
+    int w = 9; GuardConf g = cf(2, 0); CHECK(guard_check(&it, NULL, &g, &w) == 1 && w == GUARD_W_THEME(GT_WEAPONS)); }
+  { Item it = mk("Quiet Valley", "there was no sexual assault in it", NULL);      /* a phrase the sentence takes back */
+    GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 0); }
+
+  /* --- the holiday pack (Christmas, Halloween and their like): it names a celebration, not what it shows, so its
+     words are hints; they keep a title out of sight at a strict look, and at a balanced one only when they agree --- */
+  { Item it = mk("A Christmas Tale", "", NULL);                      /* one holiday word in the title: the strict look only */
+    GuardConf b = cf(2, 1), s = cf(2, 2);
+    CHECK(verdict(&it, NULL, &b) == 0); CHECK(verdict(&it, NULL, &s) == 1); }
+  { Item it = mk("Santa's Sleigh Ride", "santa and his sleigh", NULL); /* the pack agreeing with itself: a balanced look keeps it */
     GuardConf g = cf(2, 0), b = cf(2, 1);
-    CHECK(verdict(&it, NULL, &g) == 0); CHECK(verdict(&it, NULL, &b) == 1); }
-  { Item it = mk("Santa's Sleigh", "santa and the sleigh", NULL);     /* two: full marks, a gentle look guards */
-    GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 1);
-    GuardConf off = cf(2, 0); off.themes &= ~(1 << GT_HOLIDAYS);
-    CHECK(verdict(&it, NULL, &off) == 0); }                           /* the pack switched off: the words sleep */
+    CHECK(verdict(&it, NULL, &g) == 0); CHECK(verdict(&it, NULL, &b) == 1);
+    GuardConf off = cf(2, 1); off.themes &= ~(1 << GT_HOLIDAYS);
+    CHECK(verdict(&it, NULL, &off) == 0); }                          /* the pack switched off: the words sleep */
   { Item it = mk("Yule Log Fires", "a yule and solstice tale", NULL); /* and when it guards, it names itself: never folded into "Frightening scenes" */
     int w = 9; GuardConf b = cf(1, 1);
     CHECK(guard_check(&it, NULL, &b, &w) == 1 && w == GUARD_W_THEME(GT_HOLIDAYS));
     CHECK(!strcmp(guard_why_name(w), "Pagan holidays"));
-    CHECK(!strcmp(guard_why_name(GUARD_W_CAT(PG_FRIGHT)), "Frightening scenes")); }
-  { Item it = mk("The Haunted Heath", "a graveyard and a witch", NULL); /* these words guard even without the holiday pack: the horror pack has them */
+    CHECK(!strcmp(guard_why_name(GUARD_W_CAT(PG_FRIGHT)), "Frightening scenes"));
+    CHECK(!strcmp(guard_why_name(GUARD_W_CERT), "Its age rating")); }  /* (said by nothing yet: the name a certification will have) */
+  { Item it = mk("The Haunted Heath", "a witch and her ghost", NULL); /* these words guard even without the holiday pack: the horror pack has them */
     GuardConf off = cf(2, 1); off.themes &= ~(1 << GT_HOLIDAYS);
     CHECK(verdict(&it, NULL, &off) == 1); }
-  CHECK(guard_def_themes(1) & (1 << GT_HOLIDAYS));                    /* on by default at balanced and strict... */
-  CHECK(!(guard_def_themes(0) & (1 << GT_HOLIDAYS)));                 /* ...off at a gentle look: it stays for the parent to choose */
+  CHECK(guard_def_themes(2) & (1 << GT_HOLIDAYS));                    /* the holiday pack looks by itself only at the strict look... */
+  CHECK(!(guard_def_themes(1) & (1 << GT_HOLIDAYS)));                 /* ...at a balanced one it is off, and off at a gentle one: counted over 107 labelled titles, its words were the whole of what a balanced look got wrong in its words alone (3 wrongs of 3), and a person who wants Christmas kept away switches it on */
+  CHECK(!(guard_def_themes(0) & (1 << GT_HOLIDAYS)));
 
-  /* --- the blocked genres --- */
-  { Item it = mk("The Haunting", "", "Horror,Thriller"); GuardConf g = cf(2, 0); g.genres = "Horror";
-    CHECK(verdict(&it, NULL, &g) == 1);                              /* instant three: gentle guards */
-    GuardConf off = cf(2, 0); off.genres = "Horror"; off.cats = 1 << PG_DRUGS;
-    CHECK(verdict(&it, NULL, &off) == 0); }                          /* frightening scenes off: Horror says nothing */
+  /* --- the genres the person keeps away from: they agree with their category up to moderate, and on their own they
+     carry no verdict at all — a film filed under Crime is not a film this guard knows anything about ---- */
+  { Item it = mk("The Haunting", "", "Horror,Thriller");
+    GuardConf g = cf(2, 0), b = cf(2, 1), s = cf(2, 2); g.genres = b.genres = s.genres = "Horror";
+    CHECK(verdict(&it, NULL, &g) == 0);                              /* nothing else to go on: not at a gentle look... */
+    CHECK(verdict(&it, NULL, &b) == 0);                              /* ...not at a balanced one... */
+    CHECK(verdict(&it, NULL, &s) == 0); }                            /* ...and not at a strict one: a genre alone says nothing */
   { Item it = mk("The Heist", "", "Crime"); GuardConf g = cf(2, 1); g.genres = "True crime";
-    CHECK(verdict(&it, NULL, &g) == 0); }                            /* whole genre names: "Crime" is not "True crime" (its words may guard, here they are none) */
-  { Item it = mk("Drawn Away", "", "Anime"); GuardConf g = cf(2, 1); g.genres = "Horror,Anime";
-    CHECK(verdict(&it, NULL, &g) == 1); }                            /* Anime guards with the frightening ones */
+    CHECK(verdict(&it, NULL, &g) == 0); }                            /* whole genre names: "Crime" is not "True crime" */
+  { Item it = mk("The Creaking Door", "", "Horror,Anime"); ParGuide mild = pgsevere(PG_FRIGHT, PG_MILD);
+    GuardConf b = cf(2, 1), g = cf(2, 0); b.genres = g.genres = "Horror,Anime";
+    CHECK(verdict(&it, &mild, &b) == 1);                             /* the guide says mild fright, the genres agree up to moderate: a balanced look keeps it */
+    CHECK(verdict(&it, &mild, &g) == 0); }                           /* and never past moderate: a gentle look still wants severe */
+  { Item it = mk("Drawn Away", "", "Anime"); GuardConf s = cf(2, 2); s.genres = "Horror,Anime"; s.text = 0;
+    CHECK(verdict(&it, NULL, &s) == 0); }                            /* the words asleep and no report: two genres kept away still carry no verdict, not even at a strict look */
+  { Item it = mk("The Precinct", "", "Horror,Crime"); GuardConf b = cf(2, 1); b.text = 0; b.genres = "Horror,Crime";
+    CHECK(verdict(&it, NULL, &b) == 0); }                            /* two of them agree with each other and nothing else: still nothing. Thin evidence only counts beside something that stands */
 
   /* --- the verdict cache --- */
   { Item it = mk("Late Guide", "", NULL); ParGuide sev; memset(&sev, 0, sizeof sev); sev.n = 1; sev.cat[0] = PG_FRIGHT; sev.lvl[0] = PG_SEVERE;
@@ -141,7 +174,7 @@ int main(void) {
     CHECK(verdict(&it, NULL, &b) == 1);                              /* kept clear of the re-weigh: guarded stands */
     b.themes = 0;                                                   /* a setting moved... */
     CHECK(verdict(&it, NULL, &b) == 0); }                            /* ...every verdict is made again, clear now */
-  { Item it = mk("No Reason", "a killing", NULL); GuardConf b = cf(2, 1); b.why = 0;
+  { Item it = mk("The Killing", "", NULL); GuardConf b = cf(2, 1); b.why = 0;
     int cat = 5; CHECK(guard_check(&it, NULL, &b, &cat) == 1 && cat == -1); } /* guarded, but the reason is not kept */
   { Item empty; memset(&empty, 0, sizeof empty); GuardConf b = cf(2, 1);
     CHECK(guard_check(&empty, NULL, &b, NULL) == 0); }               /* no id: nothing to say */
@@ -163,7 +196,7 @@ int main(void) {
     CHECK(guard_quiet(&it) == 0);                                               /* its art, its words and its moving picture are its own again */
     CHECK(guard_ask_open(&it, NULL) == 0);                                      /* the next OK opens it, as any other title */
     clk += 300; CHECK(guard_reveal_at(it.id) > 0 && guard_quiet(&it) == 0); }    /* and it stays so across rows and screens */
-  { Item plain = mk("Salem Rites", "a coven and a samhain", NULL);
+  { Item plain = mk("Salem Rites", "the town's witches and a devil", NULL); /* the horror pack, which looks at every strictness: the holiday pack is not one of a balanced look's own */
     CHECK(guard_quiet(&plain) == 1);                                            /* another title is still kept back */
     sset("guardMode", "off");
     CHECK(guard_quiet(&plain) == 0 && guard_ask_open(&plain, NULL) == 0);        /* the rules off: nothing is kept back, and OK opens at once */

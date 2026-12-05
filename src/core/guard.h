@@ -1,8 +1,10 @@
 /* The content guard: the rules that blur or hide a title's card on the Home, Discover and search
    boards. Not just the age rating: the parental guide's five categories (core/parental.c), the theme
    word packs read over a title's name and summary (assets/guard_themes.json), and whole genres the
-   user blocks outright. The packs speak for one category each; a category guards when its score
-   (parental level, word scan, blocked genre at once a 3) reaches the strictness' cut.
+   user keeps away from. What each category stands on is weighed as evidence, never as a sum: the
+   strongest source says the most, a weak one only corroborates, and a thin source on its own — one
+   word dropped in a blurb, or a genre the person blocks — carries no verdict at all. The packs guard
+   in one parental category each; a category guards when its score reaches the strictness' cut.
    Verdicts are kept per title id (the boards re-render constantly); a changed setting drops them. */
 #ifndef SB_GUARD_H
 #define SB_GUARD_H
@@ -19,8 +21,10 @@ const char *guard_theme_id(int i);                    /* "" when out of range */
 const char *guard_theme_name(int i);                  /* "Romance & sexuality" (the settings' label) */
 int guard_theme_cat(int i);                           /* the PG_* category it guards */
 int guard_theme_words(int i);                         /* how many words the pack holds (tests, logs) */
+int guard_theme_phrases(int i);                       /* how many two-word phrases it holds (tests, logs) */
 
-/* the genres the settings offer to block outright, named as the catalogs name them */
+/* the genres the settings offer to keep away from, named as the catalogs name them: they agree with their category up
+   to moderate, and on their own they never keep a card back (a documentary filed under Crime says nothing about it) */
 #define GUARD_GENRES 6
 enum { GG_HORROR, GG_TRUECRIME, GG_CRIME, GG_WAR, GG_EROTIC, GG_ANIME };
 const char *guard_genre_name(int i);
@@ -44,7 +48,7 @@ typedef struct {
 } GuardConf;
 int guard_cut(int level);                             /* a category guards at this score (gentle 3, balanced 2, strict 1) */
 int guard_def_cats(int level);                        /* what a level turns on when the profile chose nothing (the settings' defaults) */
-int guard_def_themes(int level);
+int guard_def_themes(int level);                      /* a gentle look: the four packs that name a picture; a balanced look adds grief and weapons; the holiday pack looks by itself only at the strict look (the counting run's reason) */
 int guard_def_text(int level);
 
 /* what the person in use has set, read from their store keys (guardMode off|blur|hide, guardLevel
@@ -92,13 +96,15 @@ void guard_init(const char *assetDir);
 /* the reason a card guards (guard_check's *why): a score's source, so the card's tag says what it was —
    a pack's own name, never folded into the category its words guard (a "Pagan holidays" guard reads
    "Pagan holidays", not "Frightening scenes") */
-#define GUARD_W_CAT(c) (c)                          /* 0..PG_CATS-1: the guide's level or a blocked genre in that category */
+#define GUARD_W_CAT(c) (c)                          /* 0..PG_CATS-1: the guide's level or a kept-away genre in that category */
 #define GUARD_W_THEME(t) (PG_CATS + (t))            /* the words of theme pack t */
+#define GUARD_W_CERT (PG_CATS + GUARD_THEMES)       /* (reserved, nothing says it yet) the title's certification: it names how grown-up a title is, never one category, so it lifts confidence and the titles with no report at all */
 #define GUARD_W_NONE (-1)
 const char *guard_why_name(int w);                  /* English label (the drawer wraps it in T()); "" when unknown */
 
-/* the score of every category (out[PG_CATS], 0..3): the guide's levels, the packs over the name and
-   the summary, a blocked genre an instant 3; returns the highest. pg NULL: the guide has not come yet */
+/* the level each category stands at (out[PG_CATS], 0..3) and the highest of them: the guide's levels, the packs' words
+   and phrases over the name and the summary, and a genre the person keeps away from agreeing up to moderate. A thin
+   source on its own — one word in a blurb, a kept-away genre — carries no level at all: out[] stays 0 for it */
 int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS]);
 /* the verdict for a card: 1 guard (blur or hide), and in *why what said so (a GUARD_W_* above,
    GUARD_W_NONE: clear or cf->why off). Kept per title: a card seen without its guide is weighed

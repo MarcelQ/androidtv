@@ -35,14 +35,34 @@ int guard_genre_cat(int i) { return i >= 0 && i < GUARD_GENRES ? GG[i].cat : -1;
 
 int guard_cut(int level) { return level == 0 ? 3 : level == 2 ? 1 : 2; }
 int guard_def_cats(int level) { (void)level; return (1 << PG_CATS) - 1; }   /* every category, at every level: the strictness does the moderating */
-int guard_def_themes(int level) { return level == 0 ? (1 << GT_ROMANCE) | (1 << GT_VIOLENCE) | (1 << GT_DRUGS) | (1 << GT_HORROR) : (1 << GUARD_THEMES) - 1; } /* a gentle look keeps the grief and weapons packs off: their words turn up in plain dramas */
+int guard_def_themes(int level) {                                      /* which packs look by themselves; the person may switch any of them on or off */
+  int core = (1 << GT_ROMANCE) | (1 << GT_VIOLENCE) | (1 << GT_DRUGS) | (1 << GT_HORROR);
+  if (level == 0) return core;                                         /* a gentle look keeps the grief and weapons packs off: their words turn up in plain dramas */
+  if (level == 1) return core | (1 << GT_GRIEF) | (1 << GT_WEAPONS);   /* ...and the holiday pack is off until the strict look, or until someone asks for it: counting the 107 labelled titles, the Christmas and Halloween words were the whole of what a balanced look got wrong in its own words (3 of 3), while the other packs got nothing wrong */
+  return (1 << GUARD_THEMES) - 1;
+}
 int guard_def_text(int level) { (void)level; return 1; } /* the words are read at every level: the cut does the moderating, and the packs a gentle look leaves out (guard_def_themes) keep the ordinary dramas clear */
 
-/* ---- the packs' words ---- */
+/* ---- the packs' words, and the phrases they make together ---- */
 #define GTW 96                                                          /* words a pack holds (the asset fits with room) */
+#define GTP 12                                                          /* phrases a pack holds */
 static struct { char w[28]; int wt; } PW[GUARD_THEMES][GTW];
 static int PN[GUARD_THEMES];
+/* a phrase is two words near each other: ["torture","child",2,2] — the two words, how many words may sit between them,
+   and the level that pair says on its own (1 mild, 2 moderate, 3 severe). It says what neither word says alone:
+   "graphic" and "violence" are nothing much apart, and together they are a severe picture. A flat table in the asset,
+   matched as whole words without case: no stemming, no grammar, nothing that has to work out what a sentence means.
+   The words are matched as written, so the asset lists the forms it wants to find ("self harm" and "self harmed") */
+static struct { char a[20], b[20]; unsigned char gap, d; } PP[GUARD_THEMES][GTP];
+static int PPN[GUARD_THEMES];
 int guard_theme_words(int i) { return i >= 0 && i < GUARD_THEMES ? PN[i] : 0; }
+int guard_theme_phrases(int i) { return i >= 0 && i < GUARD_THEMES ? PPN[i] : 0; }
+
+/* the words that deny what follows them: "no violence", "not bloody", "free of gore". Crude on purpose — it only has
+   to stop the packs guarding a title over a word the sentence takes back */
+static const char *const NEG[] = { "no", "not", "none", "never", "nor", "without", "devoid", "lacks", "lacking", "free" };
+#define NEGN ((int)(sizeof NEG / sizeof NEG[0]))
+#define NEGFAR 3                                                        /* the denial stands this many words before the word */
 
 /* the words built in, for a development run without the asset (the asset is the full list): a word
    and its weight (1 a hint, 2 strong), "word:2" apart on spaces */
@@ -61,8 +81,18 @@ static const char *const BUILTIN[GUARD_THEMES] = {
   "armed:1 war:1 battle:1 soldier:1 soldiers:1 military:1 combat:1 assassin:1 assassination:2",
   "death:1 dead:1 dying:1 funeral:1 grief:1 grieving:1 mourning:1 orphan:1 suicide:2 suicidal:2 tragedy:1 "
   "tragic:1 terminal:1 cancer:1 widow:1",
-  "halloween:2 christmas:2 xmas:2 santa:2 sleigh:2 reindeer:2 rudolf:1 elf:1 elves:1 yule:2 solstice:1 "
+  "halloween:1 christmas:1 xmas:1 santa:1 sleigh:1 reindeer:1 rudolf:1 elf:1 elves:1 yule:1 solstice:1 "
   "pagan:2 wicca:2 coven:2 samhain:2 druid:1 nativity:1 advent:1 carol:1",
+};
+/* the phrases built in, in the same shape as the asset's pairs: "word word how-far-apart the-level", one pair apart on ';' */
+static const char *const BUILTIN_P[GUARD_THEMES] = {
+  "child sex 2 3; graphic nudity 1 3",
+  "graphic violence 1 3; sexual assault 1 3; child kill 2 3; domestic abuse 1 3",
+  "heroin addict 1 3; spiked drink 1 3; underage drinking 1 2",
+  "demonic possession 1 3; jump scares 1 2; child haunted 2 2",
+  "school shooting 1 3; mass shooting 1 3; active shooter 1 3; suicide bomb 1 3",
+  "self harm 1 3; graphic suicide 1 3; suicide note 1 2",
+  "black mass 1 3; satanic ritual 1 3; ghost hunting 1 2",
 };
 static void add_word(int t, const char *w, int wt) {
   if (wt < 1) wt = 1;
@@ -72,18 +102,39 @@ static void add_word(int t, const char *w, int wt) {
   size_t i = 0; for (; w[i]; i++) PW[t][PN[t]].w[i] = (char)tolower((unsigned char)w[i]); PW[t][PN[t]].w[i] = 0;
   PW[t][PN[t]].wt = wt; PN[t]++;
 }
+static void add_phrase(int t, const char *a, const char *b, int gap, int d) {
+  if (!a || !b || !*a || !*b || PPN[t] >= GTP) return;
+  if (strlen(a) >= sizeof PP[0][0].a || strlen(b) >= sizeof PP[0][0].b) return;
+  if (gap < 0) gap = 0;
+  if (gap > 8) gap = 8;
+  if (d < 1) d = 1;
+  if (d > 3) d = 3;
+  char la[20], lb[20];
+  size_t i = 0; for (; a[i]; i++) la[i] = (char)tolower((unsigned char)a[i]); la[i] = 0;
+  i = 0; for (; b[i]; i++) lb[i] = (char)tolower((unsigned char)b[i]); lb[i] = 0;
+  for (int k = 0; k < PPN[t]; k++) if (!strcmp(PP[t][k].a, la) && !strcmp(PP[t][k].b, lb)) { if (PP[t][k].d < d) PP[t][k].d = (unsigned char)d; return; } /* the pair twice: the stronger reading */
+  snprintf(PP[t][PPN[t]].a, sizeof PP[0][0].a, "%s", la);
+  snprintf(PP[t][PPN[t]].b, sizeof PP[0][0].b, "%s", lb);
+  PP[t][PPN[t]].gap = (unsigned char)gap; PP[t][PPN[t]].d = (unsigned char)d; PPN[t]++;
+}
 static void load_builtin(void) {
-  for (int t = 0; t < GUARD_THEMES; t++) { PN[t] = 0;
+  for (int t = 0; t < GUARD_THEMES; t++) { PN[t] = 0; PPN[t] = 0;
     const char *s = BUILTIN[t];
     while (*s) { const char *e = s; while (*e && *e != ' ') e++;
       char b[32]; size_t n = (size_t)(e - s); if (n < sizeof b) { memcpy(b, s, n); b[n] = 0;
         char *c = strchr(b, ':'); int wt = 1; if (c) { *c = 0; wt = atoi(c + 1); }
         if (*b) add_word(t, b, wt); }
+      s = *e ? e + 1 : e; }
+    s = BUILTIN_P[t];                                                              /* the pack's phrases, in the same shape as the asset's */
+    while (*s) { const char *e = s; while (*e && *e != ';') e++;
+      char b[64]; size_t n = (size_t)(e - s); if (n < sizeof b) { memcpy(b, s, n); b[n] = 0;
+        char wa[32], wb[32]; int gap = 0, d = 1;
+        if (sscanf(b, "%31s %31s %d %d", wa, wb, &gap, &d) >= 2) add_phrase(t, wa, wb, gap, d); }
       s = *e ? e + 1 : e; } }
 }
 
-/* guard_themes.json: { "themes": [ { "id": "romance", "words": [ ["sex",2], ["romance",1], "plain" ] } ] };
-   read once and for all (the boards only weigh cards afterwards) */
+/* guard_themes.json: { "themes": [ { "id": "romance", "words": [ ["sex",2], ["romance",1] ],
+   "pairs": [ ["child","sex",2,3] ] } ] }; read once and for all (the boards only weigh cards afterwards) */
 static int load_file(const char *assetDir) {
   char path[1024]; snprintf(path, sizeof path, "%s/guard_themes.json", assetDir);
   FILE *f = fopen(path, "rb"); if (!f) return 0;
@@ -98,12 +149,18 @@ static int load_file(const char *assetDir) {
     cJSON_ArrayForEach(e, cJSON_GetObjectItemCaseSensitive(root, "themes"))
       { cJSON *id = cJSON_GetObjectItemCaseSensitive(e, "id"); if (cJSON_IsString(id) && !strcmp(id->valuestring, TH[t].id)) { th = e; break; } }
     if (!th) continue;
-    PN[t] = 0;
+    PN[t] = 0; PPN[t] = 0;
     const cJSON *ws = cJSON_GetObjectItemCaseSensitive(th, "words"), *w = NULL;
     cJSON_ArrayForEach(w, ws)
       if (cJSON_IsString(w)) add_word(t, w->valuestring, 1);
       else if (cJSON_IsArray(w)) { const cJSON *a0 = cJSON_GetArrayItem(w, 0), *a1 = cJSON_GetArrayItem(w, 1);
         if (cJSON_IsString(a0)) add_word(t, a0->valuestring, cJSON_IsNumber(a1) ? (int)a1->valuedouble : 1); }
+    const cJSON *ps = cJSON_GetObjectItemCaseSensitive(th, "pairs"), *p = NULL;
+    cJSON_ArrayForEach(p, ps) if (cJSON_IsArray(p)) {
+      const cJSON *p0 = cJSON_GetArrayItem(p, 0), *p1 = cJSON_GetArrayItem(p, 1);
+      const cJSON *p2 = cJSON_GetArrayItem(p, 2), *p3 = cJSON_GetArrayItem(p, 3);
+      if (cJSON_IsString(p0) && cJSON_IsString(p1))
+        add_phrase(t, p0->valuestring, p1->valuestring, cJSON_IsNumber(p2) ? (int)p2->valuedouble : 0, cJSON_IsNumber(p3) ? (int)p3->valuedouble : 1); }
     if (PN[t]) seen++;
   }
   cJSON_Delete(root);
@@ -114,29 +171,83 @@ void guard_init(const char *assetDir) {
   if (assetDir && !load_file(assetDir)) fprintf(stderr, "[guard] guard_themes.json not read, the built-in words stand\n");
 }
 
-/* ---- the word scan: whole words only, no case ("sex" is not in "sexist"; an apostrophe or a dash
-   ends a word, so "killer's" and "self-harm" read as their parts; foreign letters are kept as parts
-   of theirs, so no English word cuts inside one) ---- */
-typedef struct { int maxw, first, dist; } Scan;                            /* dist stops at 2: two distinct words set the score anyway */
-static void scan_pack(int t, const char *s, Scan *sc) {
-  if (!s) return;
-  const unsigned char *p = (const unsigned char *)s; char tok[40];
-  while (*p) {
-    if (*p < 0x80 && !isalnum(*p)) { p++; continue; }
-    int n = 0;
-    while (*p && (*p >= 0x80 || isalnum(*p))) { if (n < (int)sizeof tok - 1) tok[n++] = (char)tolower(*p); p++; }
-    tok[n] = 0;
-    for (int k = 0; k < PN[t]; k++) if (!strcmp(tok, PW[t][k].w)) {
-      if (PW[t][k].wt > sc->maxw) sc->maxw = PW[t][k].wt;
-      if (!sc->dist) { sc->first = k; sc->dist = 1; } else if (k != sc->first) sc->dist = 2; /* the same word twice is one hint */
-      break; }
+/* ---- the words a card carries, as the packs read them: whole words, no case ("sex" is not in "sexist"; an apostrophe
+   or a dash ends a word, so "killer's" and "self-harm" read as their parts; foreign letters are kept as parts of theirs,
+   so no English word cuts inside one). Where a word stands is part of what it says: a title that calls itself "Killer"
+   is a claim about itself, a blurb that mentions killing once is a thing blurbs do about every film ---- */
+#define TMAX 128                                                        /* the words of one card, title then summary */
+#define TLEN 28
+#define PROX 4                                                          /* two of a pack's words this close are one thought, not two hints */
+#define NEGFAR 3                                                        /* a denial this many words before a word denies it */
+static char TW[TMAX][TLEN];
+static unsigned char TAT[TMAX];                                         /* 0: the title, 1: the summary */
+static int TN;
+static void tokenize(const Item *it) {
+  TN = 0;
+  for (int w = 0; w < 2 && it; w++) {
+    const unsigned char *p = (const unsigned char *)(w ? it->description : it->name);
+    while (*p && TN < TMAX) {
+      if (*p < 0x80 && !isalnum(*p)) { p++; continue; }
+      int n = 0;
+      while (*p && (*p >= 0x80 || isalnum(*p))) { if (n < TLEN - 1) TW[TN][n++] = (char)tolower(*p); p++; }
+      TW[TN][n] = 0; TAT[TN] = (unsigned char)w; TN++;
+    }
   }
 }
-static int pack_score(int t, const Item *it) {                            /* the name and the summary weighed together */
-  Scan sc = { 0, 0, 0 }; scan_pack(t, it->name, &sc); scan_pack(t, it->description, &sc);
-  if (!sc.dist) return 0;
-  int s = sc.maxw + (sc.dist >= 2 ? 2 : 0);
-  return s > 3 ? 3 : s;
+static int word_of(int t, int i) {                                      /* which word of the pack, -1 for none */
+  for (int q = 0; q < PN[t]; q++) if (!strcmp(TW[i], PW[t][q].w)) return q;
+  return -1;
+}
+static int denied(int i) {                                              /* the sentence takes the word back: "no violence" */
+  for (int j = i - 1, k = 0; j >= 0 && k < NEGFAR && TAT[j] == TAT[i]; j--, k++)
+    for (int q = 0; q < NEGN; q++) if (!strcmp(TW[j], NEG[q])) return 1;
+  return 0;
+}
+static int near_words(const char *a, const char *b, int gap) {          /* a in one text, b within gap words of it in the same one;
+                                                                           a sentence that takes either word back takes the pair back too */
+  for (int i = 0; i < TN; i++) {
+    if (strcmp(TW[i], a) || denied(i)) continue;
+    for (int j = i + 1; j <= i + gap + 1 && j < TN; j++)
+      if (TAT[j] == TAT[i] && !strcmp(TW[j], b) && !denied(j)) return 1;
+  }
+  return 0;
+}
+static int phrase_level(int t) {                                        /* the pack's phrases: the strongest pair it found */
+  int best = 0;
+  for (int k = 0; k < PPN[t]; k++)
+    if ((near_words(PP[t][k].a, PP[t][k].b, PP[t][k].gap) || near_words(PP[t][k].b, PP[t][k].a, PP[t][k].gap)) && PP[t][k].d > best)
+      best = PP[t][k].d;
+  return best;
+}
+typedef struct { int sev, conf; } Ws;                                   /* what one pack says about its category: the level, and how sure of it the card alone can be */
+/* The strongest word sets the height, and where it stands is part of what it says: a title that calls itself "Killer"
+   claims it about itself, a blurb that mentions killing once is a thing blurbs do about every film and says little on
+   its own. Two of the pack's words in one thought agree with each other, and then the words are weighed at their own
+   weight and one more for the agreement; a phrase from the asset says what it says. And how sure the card alone may be
+   of it: 2 when the title says it, or when the words agree (near each other, or in a phrase), 1 — thin — when a single
+   word dropped in a blurb is all there is, which is not evidence about a picture. */
+static void pack_scan(int t, Ws *o) {
+  int wt = 0, best = 0, named = 0, near = 0, prev = -1, prevk = -1, seen[8], ns = 0;
+  for (int i = 0; i < TN; i++) {
+    int k = word_of(t, i);
+    if (k < 0 || denied(i)) continue;
+    int w = PW[t][k].wt;
+    if (w > best) best = w;
+    if (!TAT[i] && w > wt) wt = w;
+    if (!TAT[i]) named = 1;
+    int dupe = 0;
+    for (int q = 0; q < ns; q++) if (seen[q] == k) { dupe = 1; break; }  /* the same word again is one signal, not two */
+    if (!dupe && ns < (int)(sizeof seen / sizeof seen[0])) seen[ns++] = k;
+    if (prev >= 0 && k != prevk && TAT[i] == TAT[prev] && i - prev <= PROX) near = 1;
+    prev = i; prevk = k;
+  }
+  int pair = phrase_level(t);
+  int base = wt ? wt : (best ? 1 : 0);                                  /* the blurb alone: a hint, until something agrees */
+  int s = (near || pair) ? (wt ? wt : best) + 1 : base;
+  if (pair > s) s = pair;
+  if (s > 3) s = 3;
+  o->sev = s;
+  o->conf = (!s) ? 0 : (named || pair || near || ns >= 2) ? 2 : 1;
 }
 
 /* is this genre in the item's comma list (whole names, no case) */
@@ -158,26 +269,62 @@ const char *guard_why_name(int w) {
   if (w < 0) return "";
   if (w < PG_CATS) return CAT_EN[w]; /* (the guide's own words, the reviews' keys: the drawer wraps all of this in T()) */
   if (w < PG_CATS + GUARD_THEMES) return guard_theme_name(w - PG_CATS); /* a pack says its own name: a holiday guard reads "Pagan holidays", never "Frightening scenes" */
+  if (w == GUARD_W_CERT) return "Its age rating";                      /* (said by nothing yet: what a certification will name on the card's tag) */
   return "";
 }
 
-/* src[PG_CATS] (which guard_check asks for): what gave each category its score, as a GUARD_W_* —
-   the last one to speak at the height it stands (a pack that reaches the line names itself) */
+/* ---- what a category stands on: the level its sources support, and how sure of it the guard may be. Sources are
+   never summed: the strongest says the most, and the weak ones only ever corroborate. A thin source — one word dropped
+   in a blurb, or a whole genre the person keeps away from — never keeps a card back on its own, which is what stopped a
+   Christmas film being guarded for the word "Christmas" and a documentary for being filed under Crime. ---- */
+enum { EV_THIN = 1, EV_SOUND = 2, EV_SETTLED = 3 };
+typedef struct {
+  unsigned char hi, snd, conf, n, snd_n;        /* the strongest level named; the strongest named on sound evidence; how sure the category is; how many sources spoke, and how many of them sound */
+  signed char hisrc, sndsrc;                    /* and which of them named each (a GUARD_W_*, -1 for none) */
+} Ev;
+static void ev_add(Ev *e, int sev, int conf, int src) {
+  if (sev <= 0) return;
+  if (e->n < 63) e->n++;
+  if (conf >= EV_SOUND && e->snd_n < 63) e->snd_n++;
+  if (conf > e->conf) e->conf = (unsigned char)conf;                    /* the surest source to speak, whatever its level */
+  if (sev > e->hi) { e->hi = (unsigned char)sev; e->hisrc = (signed char)src; }
+  if (conf >= EV_SOUND && sev > e->snd) { e->snd = (unsigned char)sev; e->sndsrc = (signed char)src; }
+}
+static int ev_score(const Ev *e) {
+  int s = e->snd;
+  if (e->hi > s && e->hi <= 2 && e->n >= 2 && e->snd_n >= 1) s = e->hi; /* thin evidence agrees with something that stands: up to moderate, never past it — and on its own, with nothing sound beside it, it says nothing at all */
+  return s;
+}
+static int ev_src(const Ev *e, int carried) {
+  if (carried > e->snd) return e->hisrc;                                /* what carried it was the thin source agreeing */
+  return e->sndsrc;
+}
+
+/* src[PG_CATS] (which guard_check asks for): what gave each category its score, as a GUARD_W_* — the source that
+   carried it, so the card's tag says what it really was (a pack that got it there says its own name) */
 static int guard_scores_w(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS], int src[PG_CATS]) {
-  for (int i = 0; i < PG_CATS; i++) { out[i] = 0; if (src) src[i] = GUARD_W_NONE; }
+  Ev e[PG_CATS];
+  for (int i = 0; i < PG_CATS; i++) { memset(&e[i], 0, sizeof e[i]); e[i].hisrc = e[i].sndsrc = GUARD_W_NONE; out[i] = 0; if (src) src[i] = GUARD_W_NONE; }
   if (!cf || !cf->mode) return 0;
   if (pg) for (int k = 0; k < pg->n; k++)
-    if (pg->cat[k] >= 0 && pg->cat[k] < PG_CATS && (cf->cats & (1 << pg->cat[k]))) { out[pg->cat[k]] = pg->lvl[k]; if (src) src[pg->cat[k]] = GUARD_W_CAT(pg->cat[k]); } /* mild 1, moderate 2, severe 3, as the guide gives them */
-  if (cf->text) for (int t = 0; t < GUARD_THEMES; t++) {
-    if (!(cf->themes & (1 << t)) || !(cf->cats & (1 << TH[t].cat))) continue;
-    int c = TH[t].cat, s = pack_score(t, it);
-    if (s > out[c]) out[c] = s;
-    if (src && s && s >= out[c]) src[c] = GUARD_W_THEME(t); /* at the height the score stands, the pack may name itself: a holiday guard reads "Pagan holidays" even where the guide has a moderate too */
+    if (pg->cat[k] >= 0 && pg->cat[k] < PG_CATS && (cf->cats & (1 << pg->cat[k]))) ev_add(&e[pg->cat[k]], pg->lvl[k], EV_SETTLED, GUARD_W_CAT(pg->cat[k])); /* mild 1, moderate 2, severe 3, as the guide gives them */
+  if (cf->text) {
+    tokenize(it);
+    for (int t = 0; t < GUARD_THEMES; t++) {
+      if (!(cf->themes & (1 << t)) || !(cf->cats & (1 << TH[t].cat))) continue;
+      Ws w; pack_scan(t, &w);
+      if (w.sev) ev_add(&e[TH[t].cat], w.sev, w.conf == 1 ? EV_THIN : EV_SOUND, GUARD_W_THEME(t));
+    }
   }
   if (cf->genres && *cf->genres) for (int g = 0; g < GUARD_GENRES; g++)
-    if ((cf->cats & (1 << GG[g].cat)) && has_genre(cf->genres, GG[g].name) && has_genre(it->genres, GG[g].name)) { out[GG[g].cat] = 3; if (src) src[GG[g].cat] = GUARD_W_CAT(GG[g].cat); } /* a blocked genre: no scoring about it */
+    if ((cf->cats & (1 << GG[g].cat)) && has_genre(cf->genres, GG[g].name) && has_genre(it->genres, GG[g].name))
+      ev_add(&e[GG[g].cat], 2, EV_THIN, GUARD_W_CAT(GG[g].cat));        /* a genre the person keeps away: it agrees up to moderate, and never guards alone */
   int hi = 0;
-  for (int c = 0; c < PG_CATS; c++) if ((cf->cats & (1 << c)) && out[c] > hi) hi = out[c];
+  for (int c = 0; c < PG_CATS; c++) {
+    out[c] = ev_score(&e[c]);
+    if (src) src[c] = out[c] ? ev_src(&e[c], out[c]) : GUARD_W_NONE;
+    if ((cf->cats & (1 << c)) && out[c] > hi) hi = out[c];
+  }
   return hi;
 }
 int guard_list(const char *csv, int max) {

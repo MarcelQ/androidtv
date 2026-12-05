@@ -49,8 +49,10 @@ largest part of the "guarded when it should not" column until the weighing is re
   language makes a title adult, so it belongs at balanced as corroboration — not at gentle, where a picture is the
   whole question.
 - a title with **no report at all is labelled `3` (never)**: whatever a parent might know about it, the guard has
-  nothing to weigh, so its card must stand. What happens to unknown titles anyway is counted separately: at strict the
-  word packs alone already guard 7 of these 14.
+  nothing to weigh, so its card must stand. What happens to unknown titles anyway is counted separately: after this
+  rework the guard reaches for 1 of these 14 (at the strict look, from its own words); before it, its own words alone
+  took 7 of them at that same look. The certification is what should carry the rest: it is the one thing IMDb
+  says about a title that has no parents guide at all.
 
 Two labels come from `OVERRIDE` in `collect.py` rather than from the rule, because the votes under-read them — a
 parent's own knowledge, which is exactly what an advisory-only guard cannot reach:
@@ -98,6 +100,12 @@ SB_CORPUS_LIST=1 SB_CORPUS=tests/guard/corpus GM_ASSETS=assets build/guard_corpu
 ```
 
 Every category is left on and the strictness' own word packs and text are used, as the app configures them, and the
-counting is done twice: with no genre blocked, and with all six offered genres blocked, because the only way to tell a
-report from a genre in today's reasons is to weigh the same card both ways. `SB_CORPUS_LIST=1` names every title that
-came out wrong and which source did it.
+counting is done twice: with no genre blocked, and with all six offered genres blocked, because blocking the broad
+genres is a thing a parent really does and it has to be measured.
+
+The mistakes are attributed by **asking each source on its own**, not by reading the reason the guard prints: a blocked
+genre reports itself as its category, and a word pack that reaches the line names itself over a report that was there
+first, so the tag alone would tell the story wrong. `corpus.c`'s `alone()` re-weighs the same card three times — report
+only, words only, genres only — each under its own id suffix, because the verdict cache keys on the id and a words-only
+probe would otherwise hit the very entry the pass just made. A title therefore appears under more than one column when
+more than one source could have done it on its own, and `SB_CORPUS_LIST=1` prints the same for every offender.
