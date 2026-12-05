@@ -116,12 +116,21 @@ static int load(const char *dir) {
    the genres either nothing blocked (a parent who named none) or all six offered (what they get when they block the
    broad ones: Horror, True crime, Crime, War, Erotic, Anime). wt_on stands in for GuardConf.gtext: the counting run's
    extra pass asks what weighing IMDb's own sentences as severity would be worth, which the app does not do — the number
-   that question answered is written in core/guard.h, and it is why there is no row for it yet */
-static int wt_on;
+   that question answered is written in core/guard.h, and it is why there is no row for it yet.
+
+   vSm, vYoung and vFloor stand in for the three switches the strictness question is argued over (GuardConf.strictmild,
+   certyoung, certfloor), set one rule at a time by p5_measure() below; curCert is the certification of the title being
+   weighed, which those probes read through the same cf(). */
+static int wt_on, vSm = 0, vYoung, vFloor, curCert;
 static GuardConf cf(int level, const char *genres) {
   GuardConf c; memset(&c, 0, sizeof c);
   c.mode = 1; c.level = level; c.cats = guard_def_cats(level); c.themes = guard_def_themes(level);
-  c.text = guard_def_text(level); c.gtext = wt_on; c.why = 1; c.genres = genres; return c; }
+  c.text = guard_def_text(level); c.gtext = wt_on; c.why = 1; c.genres = genres;
+  c.strictmild = vSm;                                                 /* 0: a strict look keeps a picture back for one mild claim on its own */
+  c.certyoung = vYoung;                                               /* a certification at or under this age says the boards think the title is for children */
+  c.certfloor = vFloor ? CERT_FLOOR[level] : 0;                       /* a title nothing else speaks about is judged by what its own country wrote on it */
+  c.certAge = curCert;
+  return c; }
 
 static int has_report(const T *x) { for (int c = 0; c < PG_CATS; c++) if (x->lv[c]) return 1; return 0; }
 
@@ -157,6 +166,7 @@ static int pg_thin_out(const T *x, ParGuide *g) {
    probe in the pass that blocks no genre is otherwise the very config the pass itself just weighed, cache entry and all */
 static int alone(const T *x, int lvl, const char *genres, int useR, int useW, int useG, const char **who) {
   ParGuide g; pg_of(x, &g);
+  curCert = x->cert;                                                  /* the probes weigh the same card, certification and all: a source switched off must be the one named, not the certificate with it */
   GuardConf c = cf(lvl, useG ? genres : "");
   if (!useW) c.text = 0;
   c.gtext = 0;
@@ -180,9 +190,42 @@ static int sent_carry(const T *x, int lvl, const char *genres) {
   if (l + 2 < sizeof q.id) { q.id[l] = 'x'; q.id[l + 1] = 0; }
   return !guard_check(&q, g.n ? &g : NULL, &c, NULL); }
 
+/* P5, measured rather than argued: the same corpus weighed as the strictness cut and the certification are changed one on
+   top of another, so the cut can be picked from numbers. The columns are the ones that matter for the rails: how many
+   cards are kept back, how many of them the labels did not ask for, how many the labels did ask for were left standing,
+   and of those misses how many were asked for at exactly this strictness (a title whose label says "balanced" that stands
+   clear at a balanced look is the one thing this test is not allowed to do). */
+static void p5_measure(void) {
+  printf("== the strictness cut and the certification, one rule at a time (no genre blocked)\n");
+  printf("   %-58s %-8s %7s %7s %7s %7s %7s\n", "", "look", "guarded", "wrong", "missed", "ownlvl", "neverg");
+  const char *LN[3] = { "gentle", "balanced", "strict" };
+  /* each line is its own rule on top of the one before it, so the cost of each is the difference between two lines */
+  struct { const char *what; int sm, young, floor; } V[] = {
+    { "the strict look as it stood before this change (any reported category guards)", 1, 0, 0 },
+    { "what ships now: one mild claim no longer carries a strict look on its own", 0, 0, 0 },
+    { "a certification of 7 or under makes the report corroborate, never carry", 0, 7, 0 },
+    { "the same with the certification at 12 or under", 0, 12, 0 },
+    { "and a title with no report at all is kept back at the floor (15/13/12)", 0, 7, 1 },
+    { "the floor alone, on the old strict look", 1, 0, 1 } };
+  for (unsigned v = 0; v < sizeof V / sizeof V[0]; v++) {
+    vSm = V[v].sm; vYoung = V[v].young; vFloor = V[v].floor;
+    for (int lv = 0; lv < 3; lv++) {
+      int guarded = 0, wrong = 0, missed = 0, own = 0, never = 0;
+      for (int i = 0; i < n; i++) {
+        ParGuide g; pg_of(&t[i], &g);
+        curCert = t[i].cert;
+        GuardConf c = cf(lv, "");
+        int got = guard_check(&t[i].it, g.n ? &g : NULL, &c, NULL);
+        int want = t[i].want <= lv;
+        if (got) guarded++; else if (t[i].want == lv) own++;
+        if (got && !want) wrong++;
+        if (!got && want) missed++;
+        if (got && t[i].want == 3) never++; }
+      printf("   %-58s %-8s %7d %7d %7d %7d %7d\n", V[v].what, LN[lv], guarded, wrong, missed, own, never); } }
+  vSm = 0; vYoung = 0; vFloor = 0; }
+
 /* one pass: how the guard's verdicts compare with the labels, and for the mistakes which sources could have said so */
-static void pass(const char *what, const char *genres) {
-  printf("== %s\n", what);
+static void pass(const char *what, const char *genres) {  printf("== %s\n", what);
   printf("   %-9s %8s %8s %8s   wrongly guarded on: report alone / its sentences carried it / words alone / genre\n",
     "", "guarded", "wrong", "missed");
   for (int lv = 0; lv < 3; lv++) {
@@ -191,6 +234,7 @@ static void pass(const char *what, const char *genres) {
     int lostn = 0, lostw = 0;
     for (int i = 0; i < n; i++) {
       ParGuide g; pg_of(&t[i], &g);
+      curCert = t[i].cert;
       GuardConf c = cf(lv, genres);
       int w = GUARD_W_NONE;
       int got = guard_check(&t[i].it, g.n ? &g : NULL, &c, &w);   /* what the person's rules do with this card */
@@ -314,6 +358,7 @@ int main(int argc, char **argv) {
   wt_on = 1;
   pass("the same rules, and IMDb's own sentences weighed as severity too (the app leaves that off: GuardConf.gtext)", "");
   wt_on = 0;
+  p5_measure();                                                       /* the strictness cut and the certification, argued with numbers before either is changed */
   printf("corpus: ok\n");
   return fails ? 1 : 0;
 }

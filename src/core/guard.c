@@ -283,14 +283,21 @@ typedef struct {
   unsigned char hi, snd, conf, n, snd_n;        /* the strongest level named; the strongest named on sound evidence; how sure the category is; how many sources spoke, and how many of them sound */
   signed char hisrc, sndsrc;                    /* and which of them named each (a GUARD_W_*, -1 for none) */
 } Ev;
-static void ev_add(Ev *e, int sev, int conf, int src) {
+/* `carry` is the level a source is allowed to reach on its own; `conf` says how sure it is, which is what decides whether
+   it carries anything at all or only agrees with something else. A source that names a level *below* what its own
+   confidence would allow (a certification saying a title is for children, so the crowd's "mild" talk is about a cartoon)
+   is kept to corroborating: it cannot carry a category, and it cannot lift another thin source past moderate. */
+static void ev_add_as(Ev *e, int sev, int conf, int carry, int src) {
   if (sev <= 0) return;
   if (e->n < 63) e->n++;
   if (conf >= EV_SOUND && e->snd_n < 63) e->snd_n++;
   if (conf > e->conf) e->conf = (unsigned char)conf;                    /* the surest source to speak, whatever its level */
   if (sev > e->hi) { e->hi = (unsigned char)sev; e->hisrc = (signed char)src; }
-  if (conf >= EV_SOUND && sev > e->snd) { e->snd = (unsigned char)sev; e->sndsrc = (signed char)src; }
+  int s = sev > carry ? carry : sev;                                    /* what it may say on its own */
+  if (s <= 0) return;
+  if (conf >= EV_SOUND && s > e->snd) { e->snd = (unsigned char)s; e->sndsrc = (unsigned char)src; }
 }
+static void ev_add(Ev *e, int sev, int conf, int src) { ev_add_as(e, sev, conf, 3, src); }
 static int ev_score(const Ev *e) {
   int s = e->snd;
   if (e->hi > s && e->hi <= 2 && e->n >= 2 && e->snd_n >= 1) s = e->hi; /* thin evidence agrees with something that stands: up to moderate, never past it — and on its own, with nothing sound beside it, it says nothing at all */
@@ -303,10 +310,10 @@ static int guard_tt(const char *id, char *out, size_t cap);             /* the I
 
 /* src[PG_CATS] (which guard_check asks for): what gave each category its score, as a GUARD_W_* — the source that
    carried it, so the card's tag says what it really was (a pack that got it there says its own name) */
-static int guard_scores_w(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS], int src[PG_CATS]) {
+static int guard_scores_w(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS], int src[PG_CATS], int sn[PG_CATS]) {
   Ev e[PG_CATS];
   int plv[PG_CATS];                                                     /* the guide's own level per category: what its sentences may agree with, and nothing more */
-  for (int i = 0; i < PG_CATS; i++) { memset(&e[i], 0, sizeof e[i]); e[i].hisrc = e[i].sndsrc = GUARD_W_NONE; out[i] = 0; plv[i] = 0; if (src) src[i] = GUARD_W_NONE; }
+  for (int i = 0; i < PG_CATS; i++) { memset(&e[i], 0, sizeof e[i]); e[i].hisrc = e[i].sndsrc = GUARD_W_NONE; out[i] = 0; plv[i] = 0; if (src) src[i] = GUARD_W_NONE; if (sn) sn[i] = 0; }
   if (!cf || !cf->mode) return 0;
   if (pg) for (int k = 0; k < pg->n; k++) {
     if (pg->cat[k] < 0 || pg->cat[k] >= PG_CATS) continue;
@@ -318,7 +325,15 @@ static int guard_scores_w(const Item *it, const ParGuide *pg, const GuardConf *c
        counting run says how many cards a gentle look would let stand if a thin count pulled its report down to thin
        evidence (pg_thin_out there) — a title whose only other source is one word in a blurb would then guard at nothing at all.
        What a thin count is worth is cut together with the level rule, not apart from it. */
-    ev_add(&e[pg->cat[k]], pg->lvl[k], parental_conf(pg, pg->cat[k]) >= PG_CONF_SETTLED ? EV_SETTLED : EV_SOUND, GUARD_W_CAT(pg->cat[k])); }
+    /* The country's own certification (GuardConf.certAge) then has its say: IMDb's boards wrote that number, and a small
+       one says they think this is a children's title — over the corpus a certificate of 7 or under sits under 25 titles
+       whose crowd report says mild or moderate and under none that says severe, so at that age the report corroborates
+       and never carries; a certificate of 13, in between, says nothing about any category and must not be read as
+       reassurance (tests/guard/corpus/README.md has the cross-tab). */
+    int carry = 3, conf = parental_conf(pg, pg->cat[k]) >= PG_CONF_SETTLED ? EV_SETTLED : EV_SOUND;
+    if (cf->certyoung && cf->certAge > 0 && cf->certAge <= cf->certyoung) carry = 0;
+    if (conf > carry + 1) conf = carry + 1;                             /* a contradicted report cannot claim to be sure of itself either: it agrees, that is all */
+    ev_add_as(&e[pg->cat[k]], pg->lvl[k], conf, carry, GUARD_W_CAT(pg->cat[k])); }
   if (cf->text) {
     tokenize(it);
     for (int t = 0; t < GUARD_THEMES; t++) {
@@ -354,6 +369,7 @@ static int guard_scores_w(const Item *it, const ParGuide *pg, const GuardConf *c
   for (int c = 0; c < PG_CATS; c++) {
     out[c] = ev_score(&e[c]);
     if (src) src[c] = out[c] ? ev_src(&e[c], out[c]) : GUARD_W_NONE;
+    if (sn) sn[c] = e[c].snd_n;                                         /* how many sources were sure of something here: the strict look asks whether anything agrees */
     if ((cf->cats & (1 << c)) && out[c] > hi) hi = out[c];
   }
   return hi;
@@ -374,14 +390,14 @@ void guard_genres_list(int bits, char *out, size_t cap) {
   for (int g = 0; g < GUARD_GENRES; g++) if (bits & (1 << g)) { size_t l = strlen(out); if (l + strlen(GG[g].name) + 2 > cap) break; snprintf(out + l, cap - l, "%s%s", l ? "," : "", GG[g].name); }
 }
 
-int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS]) { return guard_scores_w(it, pg, cf, out, NULL); }
+int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS]) { return guard_scores_w(it, pg, cf, out, NULL, NULL); }
 
 /* ---- the verdict, kept per title (the boards re-draw a row every frame; a card seen before its
    guide comes is weighed again when it does) ---- */
 #define GC_N 512
-typedef struct { char id[SB_ID]; int guarded, why, haspg; } Gc;
+typedef struct { char id[SB_ID]; int guarded, why, haspg, age; } Gc;   /* age: the certification the verdict was weighed with, so a certificate that arrives later is not hidden behind an old answer */
 static Gc GC[GC_N]; static int GCn, GCpos;
-static struct { int mode, level, cats, themes, text, gtext, why, gs; char genres[256]; } cur; static int have;
+static struct { int mode, level, cats, themes, text, gtext, why, gs, strictmild, certyoung, certfloor; char genres[256]; } cur; static int have;
 /* the IMDb id inside a card's id ("imdb:tt0903747", an episode "tt0903747:3:5"): the show's own, what a report exists for */
 static int guard_tt(const char *id, char *out, size_t cap) {
   if (!id) return 0;
@@ -471,15 +487,37 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
   const char *gn = cf->genres ? cf->genres : ""; /* (the blocked genres are compared, never copied: a card weighed many times a frame) */
   if (have && (cur.mode != cf->mode || cur.level != cf->level || cur.cats != cf->cats || cur.gs != gsGen ||
       cur.themes != cf->themes || cur.text != cf->text || cur.gtext != cf->gtext || cur.why != cf->why ||
+      cur.strictmild != cf->strictmild || cur.certyoung != cf->certyoung || cur.certfloor != cf->certfloor ||
       strcmp(cur.genres, gn))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting or a kept-out title moved: every verdict is made again */
   Gc *e = NULL; for (int i = 0; i < GCn; i++) if (!strcmp(GC[i].id, it->id)) { e = &GC[i]; break; }
-  if (e && (e->haspg || !pg)) { if (why) *why = e->why; return e->guarded; } /* its verdict stands: nothing copied, nothing weighed */
+  int cage = cf->certAge > 0 ? cf->certAge : -1;
+  if (e && (e->haspg || !pg) && e->age == cage) { if (why) *why = e->why; return e->guarded; } /* its verdict stands: nothing copied, nothing weighed */
   have = 1; cur.mode = cf->mode; cur.level = cf->level; cur.cats = cf->cats; cur.themes = cf->themes;
-  cur.text = cf->text; cur.gtext = cf->gtext; cur.why = cf->why; cur.gs = gsGen; snprintf(cur.genres, sizeof cur.genres, "%s", gn);
-  int sc[PG_CATS], src[PG_CATS], hi = guard_scores_w(it, pg, cf, sc, src), cut = guard_cut(cur.level), w = GUARD_W_NONE;
-  for (int c = 0; c < PG_CATS && hi >= cut; c++) if ((cur.cats & (1 << c)) && sc[c] >= cut) { w = src[c]; break; } /* the first category over the line names itself; a pack that got it there says its own name */
+  cur.text = cf->text; cur.gtext = cf->gtext; cur.why = cf->why; cur.gs = gsGen;
+  cur.strictmild = cf->strictmild; cur.certyoung = cf->certyoung; cur.certfloor = cf->certfloor;
+  snprintf(cur.genres, sizeof cur.genres, "%s", gn);
+  int sc[PG_CATS], src[PG_CATS], sn[PG_CATS], hi = guard_scores_w(it, pg, cf, sc, src, sn), cut = guard_cut(cur.level), w = GUARD_W_NONE;
+  int over = 0;
+  /* the first category over the line names itself; a pack that got it there says its own name. P5 asks one more question
+     of a strict look: if what put it over the line is a single mild claim and nothing else was sure of that category, the
+     picture stays. "One set of voters called this mild" is the shakiest statement the guide makes, and the strict pass is
+     where it shows — measured in tests/guard/corpus.c, printed there as the look is changed. */
+  for (int c = 0; c < PG_CATS && hi >= cut; c++)
+    if ((cur.cats & (1 << c)) && sc[c] >= cut &&
+        (cf->strictmild || sc[c] > 1 || sn[c] >= 2 || src[c] >= PG_CATS)) { over = 1; w = src[c]; break; }
+      /* the exception that the corpus says belongs here: a word pack that found something explicit in the title's own
+         name or blurb keeps carrying at a strict look, because over the 107 labelled titles every card a strict look
+         guarded on the card's words alone is one the labels want guarded (9 of them, none wrongly), while every strictness
+         mistake the report drives alone (36 of the 37) rests on the crowd calling a category mild. It is the report's mild
+         that is the unreliable statement, not the blurb's words. */
+  if (!over && cf->certfloor && cf->certAge >= cf->certfloor && (!pg || !pg->n)) over = 1, w = GUARD_W_CERT;
+      /* nothing is known about this title except the age its own country wrote on it, and the person asked for unknown
+         titles to be judged by that: the only source left is the one IMDb's boards wrote, and it says no category — which
+         is why it acts on its own only here, where there is nothing to corroborate, and never over a title the report has
+         already spoken about (measured: doing that costs 15 cards at a gentle look and 22 at a balanced one, all of them
+         titles the labels want shown). */
   if (!e) { e = &GC[GCpos]; GCpos = (GCpos + 1) % GC_N; if (GCn < GC_N) GCn++; snprintf(e->id, sizeof e->id, "%s", it->id); }
-  e->guarded = hi >= cut, e->why = e->guarded && cur.why ? w : GUARD_W_NONE, e->haspg = pg != NULL;
+  e->guarded = over, e->why = over && cur.why ? w : GUARD_W_NONE, e->haspg = pg != NULL, e->age = cage;
   if (why) *why = e->why;
   return e->guarded;
 }

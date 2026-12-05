@@ -58,7 +58,8 @@ static ParGuide pgsevere(int cat, int lvl) { ParGuide g; memset(&g, 0, sizeof g)
 static GuardConf cf(int mode, int level) {
   GuardConf c; memset(&c, 0, sizeof c);
   c.mode = mode; c.level = level; c.cats = (1 << PG_CATS) - 1; c.themes = (1 << GUARD_THEMES) - 1;
-  c.text = 1; c.why = 1; return c;
+  c.text = 1; c.why = 1; c.strictmild = 1;                            /* the tests below weigh the rules as they stood before P5 moved the strictness cut; the new cut is tested with strictmild = 0, next to where the old one is named */
+  return c;
 }
 static int verdict(const Item *it, const ParGuide *pg, GuardConf *c) { return guard_check(it, pg, c, NULL); }
 
@@ -87,9 +88,46 @@ int main(void) {
     CHECK(verdict(&it2, &pgSev, &g) == 1);                           /* gentle: a severe report guards */
     Item it3 = mk("Rowdy Comedy", "", NULL);
     CHECK(verdict(&it3, &pgMild, &b) == 0);                          /* balanced: language alone passes... */
-    CHECK(verdict(&it3, &pgMild, &s) == 1);                          /* ...strict: anything reported guards */
+    CHECK(verdict(&it3, &pgMild, &s) == 1);                          /* ...and with the old cut (GuardConf.strictmild) a strict look guards on anything reported at all — the rule P5 measured against, kept testable here */
     Item it4 = mk("Another Drama", "", NULL); GuardConf onlyNud = cf(2, 0); onlyNud.cats = 1 << PG_NUDITY;
     CHECK(verdict(&it4, &pgMod, &onlyNud) == 0); }                   /* violence off: its guide says nothing to the guard */
+
+  /* --- P5's cut at a strict look, measured in tests/guard/corpus.c (p5_measure): a strictness that keeps a picture back
+     for any category the crowd reported at all guards 94 of the 107 labelled cards, and 37 of them are cards the labels
+     want shown — the crowd's mild is what carries them. So one mild claim no longer carries on its own. The card's own
+     words keep carrying, because every card a strict look guarded on those words alone (9 of them) is one the labels want
+     guarded: it is the report's mild that is the unreliable statement, not the blurb's words. --- */
+  { ParGuide mild = pgsevere(PG_VIOLENCE, PG_MILD);
+    Item it = mk("Rowdy Comedy", "", NULL);
+    GuardConf s = cf(2, 2); s.strictmild = 0;
+    CHECK(verdict(&it, &mild, &s) == 0); }                            /* violence a crowd called mild, and nothing else: the picture stands */
+  { ParGuide mod = pgsevere(PG_VIOLENCE, PG_MODERATE);
+    Item it = mk("Rowdy Comedy II", "", NULL);
+    GuardConf s = cf(2, 2); s.strictmild = 0;
+    CHECK(verdict(&it, &mod, &s) == 1); }                             /* moderate or worse still carries on its own at this cut, as it did before it */
+  { Item it = mk("A Death in the Family", "a quiet village story", NULL);
+    GuardConf s = cf(2, 2); s.strictmild = 0;
+    CHECK(verdict(&it, NULL, &s) == 1); }                             /* and the words alone still carry, at this cut as at the old one */
+
+  /* --- P5's certification, read the way the corpus's cross-tab says to read it (tests/guard/corpus/README.md): a small
+     age the boards wrote contradicts the crowd, a grown-up one corroborates, and in between it says nothing. --- */
+  { ParGuide sev = pgsevere(PG_VIOLENCE, PG_SEVERE);
+    Item it = mk("A Quiet Film", "", NULL);
+    GuardConf s = cf(2, 0); s.certAge = 7; s.certyoung = 13;
+    CHECK(verdict(&it, &sev, &s) == 0); }                             /* "7" over the crowd's severe: none of the 29 corpus titles at that age has a severe report, and the boards win */
+  { ParGuide sev = pgsevere(PG_VIOLENCE, PG_SEVERE);
+    Item it = mk("A Quiet Film II", "", NULL);
+    GuardConf s = cf(2, 0); s.certAge = 13; s.certyoung = 7;
+    CHECK(verdict(&it, &sev, &s) == 1); }                             /* 13, with the young cut at 7: no signal about any category, so the report stands as it was */
+  { Item it = mk("Nobody Knows This", "", NULL);
+    GuardConf s = cf(2, 0); s.certAge = 18; s.certfloor = 15;
+    CHECK(verdict(&it, NULL, &s) == 1); }                             /* a title the guide says nothing about at all, judged by what its own country wrote */
+  { Item it = mk("Family Film", "", NULL);
+    GuardConf s = cf(2, 0); s.certAge = 7; s.certfloor = 15;
+    CHECK(verdict(&it, NULL, &s) == 0); }                             /* a young age does not make an unknown title suspicious */
+  { Item it = mk("Reported Once", "", NULL); ParGuide mild = pgsevere(PG_VIOLENCE, PG_MILD);
+    GuardConf s = cf(2, 0); s.certAge = 18; s.certfloor = 15;
+    CHECK(verdict(&it, &mild, &s) == 0); }                            /* and the floor never speaks over a title the report did answer about */
 
   /* --- the packs over name and summary: what a word says depends on where it stands and what stands next to it --- */
   { Item it = mk("A Death in the Family", "a quiet village story", NULL); /* one hint, in the title itself */
@@ -169,7 +207,9 @@ int main(void) {
     Item off = mkid("imdb:tt9000007", "A Quiet Hour III", "two neighbours talk over a fence", "Drama");
     GuardConf d = cf(2, 0);
     CHECK(verdict(&off, &mod, &d) == 0); }                              /* and off, as the app ships it, the very same card stands clear: the sentences are kept and shown, not weighed */
-  { GuardConf d; guard_conf(&d); CHECK(d.gtext == 0); }                 /* read from the store as a person leaves it: the shipped default is off, and no key turns it on */
+  { GuardConf d; guard_conf(&d); CHECK(d.gtext == 0); CHECK(d.strictmild == 0); CHECK(d.certyoung == 0 && d.certfloor == 0); }
+      /* read from the store as a person leaves it: the sentences are not weighed, the strict look has the new cut, and
+         the certification rules that measured worse are off — all four are the shipped defaults, with no key to move them */
   gtext("tt9000002", NULL, "it contains graphic violence", NULL, NULL, NULL);
   { ParGuide mod; memset(&mod, 0, sizeof mod); mod.n = 1; mod.cat[0] = PG_VIOLENCE; mod.lvl[0] = PG_MODERATE;
     Item it = mkid("imdb:tt9000002", "A Quiet Hour II", "two neighbours talk over a fence", "Drama");
