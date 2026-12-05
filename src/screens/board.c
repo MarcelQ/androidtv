@@ -30,6 +30,7 @@
 #include "core/hit.h"
 #include "core/taste.h"
 #include "core/guard.h"
+#include "ui/spoil.h" /* (its shade, its eye and its blurred words: the content guard's cards use the very look of a hidden episode's still) */
 #include "screens/tasteoffer.h"
 #include "screens/player.h"
 #include "screens/lib.h"
@@ -412,6 +413,28 @@ static void guard_ask_item(const Item *it) {
     e->gen = ++GPGcookie & 0xffffffu; } /* (the cookie belongs to the place: an answer for whoever held it before is dropped) */
   if (e->asked) return; e->asked = 1;
   parental_get(tt, guard_pg_cb, (void *)(uintptr_t)((e->gen << 8) | (unsigned)((int)(e - GPG) + 1))); }
+/* the art a card stands on, so the guard's shade is the same picture the card shows: the wide and landscape rows'
+   landscape art, the rest their poster */
+static const char *guard_art(const Row *r, const Item *it, char *buf, size_t cap) {
+  if (r && (r->wide || r->lcat)) { sb_bg_mid(it, buf, cap); if (!buf[0]) sb_poster_of(it, buf, cap); }
+  else sb_poster_of(it, buf, cap);
+  return buf; }
+/* the hero and Unfold's unit: the title they show is kept quiet while it guards — its logo away (a logo is its name in
+   letters), its name and story out of focus, as a hidden episode's words are. Live titles and All channels are never
+   weighed: the guard is for the catalogs' titles, not for what the person watches live */
+static int guard_hero(const Board *b) {
+  const HeroView *v = &b->view;
+  if (!b->heroSet || !v->id[0] || live_type(v->type) || !strcmp(v->id, LIVE_ALL_ID)) return 0;
+  return guard_quiet(&b->viewIt); }
+/* For you's shelf: the same shade over a guarded pick (its poster is the art it stands on), and its unit's words are
+   kept quiet with the hero's (guard_hero) */
+static void fy_guard(const Item *it, float x, float y, float w, float h) {
+  char gb[600]; sb_poster_of(it, gb, sizeof gb); float d = w * 0.17f; if (d < 26) d = 26; if (d > 74) d = 74;
+  spoil_guard(it, gb, x, y, w, h, CARD_R, d); }
+/* OK on a guarded card: shown clear first, as a hidden episode is on its page (its blur fading off, the eye going), and it
+   stays shown clear — its cards, its search result and its trailer agree. A second OK opens it: the way to a title is
+   never taken away, only its picture and words kept back until the person asks (core/guard.c keeps that choice by id) */
+static int guard_ok_first(const Item *it) { return guard_ask_open(it, it ? guard_pg_of(it) : NULL); }
 static void guard_ask_board(Board *b) {
   if (app_now() - gcfAt > 2) guard_conf_now(); /* the rules may have moved while these boards stood */
   if (!GCF.mode) return;
@@ -731,7 +754,7 @@ static void fy_unit(Board *b, const Item *it, float ux, float cy, float uw, floa
         static const int PX[4] = { 22, 20, 18, 17 }, LH[4] = { 28, 25, 23, 21 }; const char *dd = NULL; int dn = 0, ds = 0;
         for (int q = 0; q < 4 && !dd; q++) { int ml = (int)(room / LH[q]), n2; if (ml < 1) continue; if (ml > 5) ml = 5; const char *d = desc_fit_w(b->view.desc, 470, ml, PX[q], 400, &n2); if (!strcmp(d, b->view.desc)) { dd = d; dn = n2; ds = q; } }
         for (int q = 0; q < 4 && !dd; q++) { int ml = (int)(room / LH[q]), n2; if (ml < 1) continue; if (ml > 5) ml = 5; const char *d = desc_fit_w(b->view.desc, 470, ml, PX[q], 400, &n2); size_t l = strlen(d); if (n2 > 0 && !(l >= 3 && !memcmp(d + l - 3, "\xe2\x80\xa6", 3))) { dd = d; dn = n2; ds = q; } }
-        if (dd) text_draw_wrapped(dd, tx, cy + dTop, 470, dn, PX[ds], 400, WHITE_A(205), 0, al, LH[ds]); }
+        if (dd) { if (!spoil_guard_text(it, dd, tx, cy + dTop, 470, dn, PX[ds], 400, WHITE_A(205), al, LH[ds])) text_draw_wrapped(dd, tx, cy + dTop, 470, dn, PX[ds], 400, WHITE_A(205), 0, al, LH[ds]); } }
       if (pl) play_line(b, &b->viewIt, tx, cy + pTop, 24, 1, al); /* (Play from Home: the pill at the glass's foot, as Unfold's) */
       gfx_opacity_pop(); gfx_clip_pop(); } }
   if (active) { gfx_ring_out(ux - 4, cy - 4, uw + 8, uh + 8, R + 4, 5, WHITE_A(255)); float hp = app_hold_progress(); if (hp > 0) hold_trace_draw(ux, cy, uw, uh, R, ease_apply(EASE_IN_OUT, hp)); } /* (focused and held: Unfold's ring and the hold's trace round the unit) */
@@ -790,15 +813,15 @@ static void fy_draw(Board *b) {
   float hp = app_hold_progress(), sd = (rtl ? -1.f : 1.f) * (FY.inDir ? (float)FY.inDir : 1.f);
   gfx_clip_push(0, FY_TOP - 40, SB_W, FY_CH + 80);
   for (int i = 0; i < n; i++) { if (i == fi) continue; float x = fy_x(b, i) + (FY.focus ? 0 : nx), wi = fy_w(b, i); if (x > SB_W || x + wi < 0) continue;
-    if (i == FY.prev && FY.ok.v > 0.003f) { float ca = 1 - sstep(0.15f, 0.35f, FY.ok.v), cx = rtl ? x + wi - FY_CW : x; if (ca > 0.003f) { gfx_opacity_push(ca); card_draw_wh(&b->feat[i], cx, FY_TOP, FY_CW, FY_CH, 0, 0, 1); gfx_opacity_pop(); } fy_unit(b, &b->feat[i], x, FY_TOP, wi, FY.ok.v, 0); if (live) hit_add(x, FY_TOP, wi, FY_CH, fy_card_ptr, NULL, 0, i); continue; } /* (the unit the focus left, folding) */
+    if (i == FY.prev && FY.ok.v > 0.003f) { float ca = 1 - sstep(0.15f, 0.35f, FY.ok.v), cx = rtl ? x + wi - FY_CW : x; if (ca > 0.003f) { gfx_opacity_push(ca); card_draw_wh(&b->feat[i], cx, FY_TOP, FY_CW, FY_CH, 0, 0, 1); fy_guard(&b->feat[i], cx, FY_TOP, FY_CW, FY_CH); gfx_opacity_pop(); } fy_unit(b, &b->feat[i], x, FY_TOP, wi, FY.ok.v, 0); if (live) hit_add(x, FY_TOP, wi, FY_CH, fy_card_ptr, NULL, 0, i); continue; } /* (the unit the focus left, folding) */
     int rank = i - (int)FY.pos.v; float ek = ease_apply(EASE_CSS_EASEOUT, clampf((el - 0.04f * (rank < 0 ? 0 : rank)) / 0.34f, 0, 1)); if (ek <= 0.004f) continue;
     gfx_opacity_push(ek); gfx_offset_push(FY.inKind ? sd * 60 * (1 - ek) : 0, FY.inKind ? 0 : 24 * (1 - ek)); unsigned long long lk = lift_key(&FY, i);
-    lift_begin(lk, 0, 0, x, FY_TOP, FY_CW, FY_CH, CARD_R); card_draw_wh(&b->feat[i], x, FY_TOP, FY_CW, FY_CH, 0, 0, 1); lift_end(lk, x, FY_TOP, FY_CW, FY_CH, CARD_R);
+    lift_begin(lk, 0, 0, x, FY_TOP, FY_CW, FY_CH, CARD_R); card_draw_wh(&b->feat[i], x, FY_TOP, FY_CW, FY_CH, 0, 0, 1); lift_end(lk, x, FY_TOP, FY_CW, FY_CH, CARD_R); fy_guard(&b->feat[i], x, FY_TOP, FY_CW, FY_CH);
     gfx_offset_pop(); gfx_opacity_pop(); if (live) hit_add(x, FY_TOP, FY_CW, FY_CH, fy_card_ptr, NULL, 0, i); }
   { const Item *it = &b->feat[fi]; int foc = act && !FY.focus; float x = fy_x(b, fi) + (FY.focus ? 0 : nx), w = FY_CW + (FY_UW - FY_CW) * uk, ek = ease_apply(EASE_CSS_EASEOUT, clampf(el / 0.34f, 0, 1)); unsigned long long lk = lift_key(&FY, fi);
     gfx_opacity_push(ek); gfx_offset_push(FY.inKind ? sd * 60 * (1 - ek) : 0, FY.inKind ? 0 : 24 * (1 - ek));
     float ca = 1 - sstep(0.15f, 0.35f, uk); /* (the poster hands over to the unit as it opens, standing where it stood) */
-    if (ca > 0.003f) { float cx = rtl ? x + w - FY_CW : x; gfx_opacity_push(ca); lift_begin(lk, foc && uk < 0.01f, foc && uk < 0.01f ? hp : 0, cx, FY_TOP, FY_CW, FY_CH, CARD_R); card_draw_wh(it, cx, FY_TOP, FY_CW, FY_CH, 0, 0, 1); lift_end(lk, cx, FY_TOP, FY_CW, FY_CH, CARD_R);
+    if (ca > 0.003f) { float cx = rtl ? x + w - FY_CW : x; gfx_opacity_push(ca); lift_begin(lk, foc && uk < 0.01f, foc && uk < 0.01f ? hp : 0, cx, FY_TOP, FY_CW, FY_CH, CARD_R); card_draw_wh(it, cx, FY_TOP, FY_CW, FY_CH, 0, 0, 1); lift_end(lk, cx, FY_TOP, FY_CW, FY_CH, CARD_R); fy_guard(it, cx, FY_TOP, FY_CW, FY_CH);
       if (foc && hp > 0 && uk < 0.01f) hold_trace_draw(cx, FY_TOP, FY_CW, FY_CH, CARD_R, ease_apply(EASE_IN_OUT, hp)); gfx_opacity_pop(); }
     if (uk > 0.003f) fy_unit(b, it, x, FY_TOP, w, uk, foc);
     if (live) hit_add(x, FY_TOP, w, FY_CH, fy_card_ptr, NULL, 0, fi);
@@ -1170,8 +1193,11 @@ static float head_draw(Board *b, float x, float bot, float maxW, float maxH, int
   HeroView *v = &b->view; HeroLay *hl = hero_lay(b); int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; float lw, lh; GLuint lt;
   int has = logo_fit(v->logo, maxW, maxH, &lw, &lh, &lt), nl = hl->lyName < n ? hl->lyName : n; if (nl < 1) nl = 1; float la, na, lhN = px * 1.04f; hx_step(0, v->id, has, !v->wait, &la, &na);
   float top = has ? bot - lh : bot - nl * lhN; gfx_opacity_push(a);
-  if (na > 0.003f) { gfx_opacity_push(na); if (has) text_draw_wrapped(v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), -1.6f, al, lhN); else sx_text_wrapped(hero_key(b), v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), -1.6f, al, lhN); gfx_opacity_pop(); }
-  if (has) { char sk[80]; snprintf(sk, sizeof sk, "logo:%s", v->id); sx_image(sk, lt, rtl ? x - lw : x, top, lw, lh, 0, WHITE_A((int)(255 * b->logoIn.v * la)), 0, 0, 1, 1); }
+  int gd = guard_hero(b); /* guarded: the logo kept away (a logo is the name in letters) and the name out of focus */
+  if (na > 0.003f) { gfx_opacity_push(na);
+    if (gd) spoil_text(v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), al, lhN);
+    else if (has) text_draw_wrapped(v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), -1.6f, al, lhN); else sx_text_wrapped(hero_key(b), v->name, x, bot - nl * lhN, maxW, n, px, 800, WHITE_A(255), -1.6f, al, lhN); gfx_opacity_pop(); }
+  if (has && !gd) { char sk[80]; snprintf(sk, sizeof sk, "logo:%s", v->id); sx_image(sk, lt, rtl ? x - lw : x, top, lw, lh, 0, WHITE_A((int)(255 * b->logoIn.v * la)), 0, 0, 1, 1); }
   gfx_opacity_pop(); return top; }
 static float head_h(Board *b, float maxW, float maxH, int px) { float lw, lh; GLuint lt; if (logo_fit(b->view.logo, maxW, maxH, &lw, &lh, &lt)) return lh; int n = hero_lay(b)->lyName; return (n < 1 ? 1 : n) * px * 1.04f; } /* (the head's height: what stands over it keeps clear of it) */
 /* a channel's state (LIVE once a stream of it works, Off air when none does) at (x, y); its width */
@@ -1229,7 +1255,7 @@ static void ci_info(Board *b, float a, float ta, float ma) {
   gfx_opacity_push(ta); { float fy = fBase - BL(28), fw = facts_draw(b, &hl->mpL, x, fy, 28, WHITE_A(217), resume && plH ? W - 300 : W, 1);
     if (resume && plH) progress_draw(rtl ? x - fw - 28 : x + fw + 28, fy + text_line_height(28) / 2.0f - 3, 240, it->progress, 1); } gfx_opacity_pop(); /* (Play from Home on: a resumed title's line after its time left, on the same line, leaving the pill its room) */
   gfx_opacity_push(ma);
-  if (dn) text_draw_wrapped(dd, x, dTop, dw, dn, dpx, 400, WHITE_A(232), 0, al, dlh); /* (whole: ci_desc_fit) */
+  if (dn && !spoil_guard_text(it, dd, x, dTop, dw, dn, dpx, 400, WHITE_A(232), al, dlh)) text_draw_wrapped(dd, x, dTop, dw, dn, dpx, 400, WHITE_A(232), 0, al, dlh); /* (whole: ci_desc_fit; guarded: its story out of focus, as a hidden episode's) */
   if (plH > 0) { gfx_opacity_pop(); play_line(b, it, x, bot - play_h(26), 26, ta, al); gfx_opacity_push(ma); } /* the pill and its hint under the description, always at the same place: their foot on the block's (the trailer: they stay with the title) */
   if (resume && !plH) progress_draw(x, dTop + dn * dlh + 14, 360, it->progress, 1); /* (Play from Home off: under the description, as it always was) */
   gfx_opacity_pop(); gfx_opacity_pop(); }
@@ -1357,7 +1383,7 @@ static int board_key(Board *b, int k) {
     if (k == K_LEFT || k == K_RIGHT) { feat_go(b, k == K_RIGHT ? 1 : -1); sound_focus(); return 1; } /* a move by hand taps; the dots stepping by themselves do not */
     if (k == K_DOWN) { if (b->n) { int n = first_visible_row(b, 0, 1); spot_leave(b); b->rowIdx = n >= 0 ? n : 0; hero_soon(b, hs_ms(b)); } return 1; }
     if (k == K_UP) { topnav_focus(); return 1; } /* (For you: its moments first, in fy_key) */
-    if (k == K_OK) { const Item *it = focused_of(b); if (it) { if (FY.on && !FY.trail) taste_row_opened(it->id); app_open_item(it); } return 1; }
+    if (k == K_OK) { const Item *it = focused_of(b); if (it) { if (guard_ok_first(it)) { sound_play(SND_TOGGLE); return 1; } if (FY.on && !FY.trail) taste_row_opened(it->id); app_open_item(it); } return 1; }
     return k != K_BACK; }
   if (!b->n || b->rowIdx >= b->n) { if (k == K_UP) topnav_focus(); return 1; }
   if (b->rows[b->rowIdx].filt && filt_key(b, k)) return 1;
@@ -1367,7 +1393,7 @@ static int board_key(Board *b, int k) {
   else if (k == K_LEFT) move_h(b, -1);
   else if (k == K_DOWN) { int n = first_visible_row(b, b->rowIdx + 1, 1); if (n >= 0) { grid_carry(b, b->rowIdx, n); uf_carry(b, b->rowIdx, n); b->rowIdx = n; hero_soon(b, hs_ms(b)); disc_more(b); } else nudge_start(&r->nudge, K_DOWN); }
   else if (k == K_UP) { int n = first_visible_row(b, b->rowIdx - 1, -1); if (n >= 0) { grid_carry(b, b->rowIdx, n); uf_carry(b, b->rowIdx, n); b->rowIdx = n; hero_soon(b, hs_ms(b)); } else if (b->kind == 1) { b->featOn = 1; hero_soon(b, hs_ms(b)); feat_arm(b); } else topnav_focus(); }
-  else if (k == K_OK) { const Item *it = focused_of(b); if (it) app_open_item(it); }
+  else if (k == K_OK) { const Item *it = focused_of(b); if (it) { if (guard_ok_first(it)) { sound_play(SND_TOGGLE); return 1; } app_open_item(it); } }
   else if (k == K_BACK && b->kind == 1 && r->grid) { int f = 0; while (f < b->n && !b->rows[f].filt) f++; if (f >= b->n) return 0; /* Discover's grid: Back goes to its top, the first pill (Back there: the bar) */
     b->rowIdx = f; b->rows[f].col = 0; hero_soon(b, hs_ms(b)); }
   else if (k == K_BACK && b->kind == 0) { int n = first_visible_row(b, 0, 1); if (n < 0 || n >= b->rowIdx) return 0; /* Home scrolled down: Back goes to its top row first (Back there: the bar), as Discover's grid does */
@@ -1634,8 +1660,9 @@ static void cine_words(const Row *r, int i, const Item *it, float x, float y, fl
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; float pad = 16, sx = rtl ? x + w - pad : x + pad;
   gfx_rrect_v(x, y + h * 0.45f, w, h * 0.55f, CARD_R, BLACK_A(0), BLACK_A(200));
   char lu[512]; logo_src(it, lu, sizeof lu); float lw, lh; GLuint lt;
-  if (lu[0] && !img_failed(lu) && logo_fit(lu, w * 0.55f, h * 0.3f, &lw, &lh, &lt)) gfx_image(lt, rtl ? sx - lw : sx, y + h - pad - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
-  else text_draw(it->name, sx, y + h - pad - text_line_height(26), 26, 800, WHITE_A(255), -0.5f, w - 2 * pad, al);
+  int gwt = spoil_guard_text(it, it->name, sx, y + h - pad - text_line_height(26), w - 2 * pad, 1, 26, 800, WHITE_A(255), al, 0); /* (guarded: its name out of focus, its logo kept away) */
+  if (!gwt && lu[0] && !img_failed(lu) && logo_fit(lu, w * 0.55f, h * 0.3f, &lw, &lh, &lt)) gfx_image(lt, rtl ? sx - lw : sx, y + h - pad - lh, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1);
+  else if (!gwt) text_draw(it->name, sx, y + h - pad - text_line_height(26), 26, 800, WHITE_A(255), -0.5f, w - 2 * pad, al);
   if (r->shape == SH_TOP && i >= 0 && i < 10) { char nb[4]; snprintf(nb, sizeof nb, "%d", i + 1); 
     text_draw(nb, rtl ? x + w - 12 : x + 16, y + 6, 64, 800, BLACK_A(110), -1.0f, 0, al); text_draw(nb, rtl ? x + w - 14 : x + 14, y + 4, 64, 800, WHITE_A(245), -1.0f, 0, al); } } /* (a soft shadow under it: any picture) */
 /* a word of the name starting with one of these (never inside one: "Christopher" is no top) */
@@ -1677,6 +1704,8 @@ static void card_at(const Row *r, const Item *it, const CardPrep *cp, float x, f
     if (ufNameK <= 0.003f) {} else if (nl > 1) text_draw_wrapped(it->name, x + cw / 2, y + ch + 10, nw, 2, px, wt, nc, 0, ALIGN_CENTER, px * 1.18f); else text_draw(it->name, x + cw / 2, y + ch + 10, px, wt, nc, 0, 0, ALIGN_CENTER); }
   else if (r->round) { card_draw_round(it, x, y, cw); text_draw(it->name, x + cw / 2, y + ch + 14, 22, bold ? 700 : 600, bold ? WHITE_A(255) : WHITE_A(200), 0, cw + 8, ALIGN_CENTER); }
   else { int sh = gone ? card_draw_wh(it, x, y, cw, ch, land(r), r->label, 0) : card_draw_prep(it, cp, x, y, cw, ch, land(r), r->label, load);
+    if (!gone) { char gb[600]; float d = cw * 0.17f; if (d < 26) d = 26; if (d > 74) d = 74; /* (the eye as big as a hidden episode's still carries it) */
+      spoil_guard(it, guard_art(r, it, gb, sizeof gb), x, y, cw, ch, CARD_R, d); } /* (a guarded card: the same shade, the same eye, and what guarded it named under it; OK shows it clear) */
     if (ly == LY_CINEMA && !WIDE(r) && sh >= 0 && strcmp(it->id, LIVE_ALL_ID)) { int in = r->items.n && (uintptr_t)it >= (uintptr_t)r->items.items && (uintptr_t)it < (uintptr_t)(r->items.items + r->items.n); cine_words(r, in ? (int)(it - r->items.items) : -1, it, x, y, cw, ch); } } /* (a stand-in already says its name) */
   if (k != 1) gfx_scale_pop(); }
 static int tr_can(const Row *r);
@@ -2098,7 +2127,7 @@ static void uf_unit(Board *b, Row *r, int ri, int ci, float cy, int active) {
       float nx = 0; /* (a channel's name on two lines: what is under it that much lower) */
       if (chan) { int px = text_width(v->name, 52, 800, -1.2f) > 470 ? 40 : 52, nl = text_wrap_count(v->name, 470, 2, px, 800, -1.2f); float my = 56 - BL(22) + cy - 8, mw = chan_mark(v, tx, my, 1.0f, 1, uf_panel(b)); /* (LIVE, Checking… or Off air: on one line over the name, never reaching into it) */
         if (!all) { char cb[96]; if (chan_cat(v->id, cb, sizeof cb)[0]) text_draw(cb, rtl ? tx - mw - 18 : tx + mw + 18, my + 18 - text_line_height(22) / 2.0f, 22, 500, WHITE_A(175), 0.3f, 300, al); } /* (where it comes from, beside it, as the Classic hero has it) */ /* its name whole: smaller and on two lines when it is long, never cut at the panel's edge */
-        if (nl > 1) { text_draw_wrapped(v->name, tx, cy + 126 - 52 * 1.1f, 470, 2, px, 800, WHITE_A(255), -1.2f, al, px * 1.1f); nx = px * 1.1f * 2 - 52 * 1.1f; } else text_draw(v->name, tx, cy + 126 - px * 1.1f, px, 800, WHITE_A(255), -1.2f, 470, al); }
+        if (nl > 1) { text_draw_wrapped(v->name, tx, cy + 126 - 52 * 1.1f, 470, 2, px, 800, WHITE_A(255), -1.2f, al, px * 1.1f); nx = px * 1.1f * 2 - 52 * 1.1f; } else text_draw(v->name, tx, cy + 126 - px * 1.1f, px, 800, WHITE_A(255), -1.2f, 470, al); } /* (a channel's name: always its own, the guard is for the catalogs' titles) */
       else { float kb = 126 - head_h(b, 470, 80, 52) - 12; if (kb > 56) kb = 56; if (b->kickU[0]) text_draw(b->kickU, tx, cy + kb - BL(22), 22, 700, WHITE_A(190), 2.0f, 470, al); head_draw(b, tx, cy + 126, 470, 80, 52, 1, 1); } /* (on 56, higher over a tall logo) */
       facts_draw(b, &hl->mpL, tx, cy + 174 + nx - BL(24), 24, WHITE_A(225), 470, 0);
       if (all) { int tot = 0, nc = live_catalogs(); for (int c = 0; c < nc; c++) { int n = live_catalog(c, NULL, NULL); if (n > 0) tot += n; } /* All channels: what it is and what is in it, where a title's description stands */
@@ -2106,7 +2135,7 @@ static void uf_unit(Board *b, Row *r, int ri, int ci, float cy, int active) {
         if (tot > 0) { char nb[16], cb[16], line[160]; snprintf(nb, sizeof nb, "%d", tot); snprintf(cb, sizeof cb, "%d", nc); snprintf(line, sizeof line, "%s  \xc2\xb7  %s", T1("{n} channels", "n", nb), nc == 1 ? T("1 catalog") : T1("{n} catalogs", "n", cb)); text_draw(line, tx, cy + 194 - 4 + (dn > 0 ? dn : 1) * 28 + 12, 22, 500, WHITE_A(160), 0, 470, al); } }
       int pl = play_pill(b);
       float pTop = 360 - 20 - play_h(24); int mxl = pl ? (int)((pTop - 16 - 190) / 28) : 4; if (mxl > 4) mxl = 4; if (mxl < 1) mxl = 1;
-      if (!chan && v->desc[0]) { int dn; const char *dd = desc_fit(v->desc, 470, mxl, 22, &dn); text_draw_wrapped(dd, tx, cy + 194 - 4, 470, dn, 22, 400, WHITE_A(205), 0, al, 28); } /* (never cut mid-text: desc_fit) */
+      if (!chan && v->desc[0]) { int dn; const char *dd = desc_fit(v->desc, 470, mxl, 22, &dn); if (!spoil_guard_text(&b->viewIt, dd, tx, cy + 194 - 4, 470, dn, 22, 400, WHITE_A(205), al, 28)) text_draw_wrapped(dd, tx, cy + 194 - 4, 470, dn, 22, 400, WHITE_A(205), 0, al, 28); } /* (never cut mid-text: desc_fit) */
       if (pl) play_line(b, &b->viewIt, tx, cy + pTop, 24, 1, al); /* (at the glass's foot) */
       else if (b->vLeft[0] && !chan && !r->wide) text_draw(b->vLeft, tx, cy + 336 - BL(22), 22, 600, WHITE_A(200), 0, 470, al);
       gfx_scale_pop(); gfx_offset_pop(); gfx_opacity_pop(); gfx_clip_pop(); } }

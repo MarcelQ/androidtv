@@ -10,6 +10,7 @@
 #include "core/bgtrailer.h"
 #include "screens/homeedit.h"
 #include "core/trailer.h"
+#include "core/guard.h"
 #include "core/video.h"
 #include "core/pace.h"
 #include "ui/gfx.h"
@@ -103,6 +104,7 @@ void btr_tick(float dt) {
   BgtView v = { app_trailer_idle(), app_is_board(SCR), f, topNav.active || app_overlay != NULL || /* (a sheet or the long-press menu: it gives way, softly, and none starts under it) */ player_open() || !app_splash_done || saver_on() || lpk_busy() || castHold > 0 || !app_focused(), /* (#69: the TV's focus elsewhere, an overlay or another app: none plays under it) */ /* (a phone's play on its way: none starts, one playing gives way) */ /* (a channel previews in its own box) */
                 board_spot_up(), pace_period() > 21.5, card_mode() ? 1.5f : 0 };
   if (homeedit_on()) { if (!f) v.blocked = 1; else { v.wait = stWait; bgt_now(); } } /* (the studio's preview: decided every frame, started without the usual rest) */
+  if (f && guard_quiet(f)) f = NULL; /* the content guard: no trailer for a title whose card is kept back — its moving picture would say more than its blurred poster */
   if (card_mode()) { float x, y, w, h; if (!board_trailer_rect(&x, &y, &w, &h)) v.blocked = 1; } /* (in the poster: only a poster can grow; a wide or round card, the grid: none) */
   bgt_tick(&v);
   if (handing && (player_art_full() || !player_open() || app_now() - handAt > 1.5)) { handing = 0; bgt_release_now(); B.under = 0; B.backing = 0; tween_set(&B.cover, 1); tween_set(&B.zoom, 1); tween_set(&B.melt, 0); } /* covered: now it goes */

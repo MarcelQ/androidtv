@@ -63,6 +63,16 @@ static inline void guard_conf(GuardConf *g) {
   g->why = strcmp(store_get("guardWhy", "true"), "false") != 0;
 }
 
+/* a guarded card the person asked to see (OK on it): kept by id, and it stays shown clear wherever that title comes —
+   the boards, its search result, its trailer. A hidden episode's reveal ends with its page; this one is a person's
+   choice about a title, so it stands for the running app */
+void guard_reveal(const char *id);                     /* shown clear from now (its blur fading off, 0.55 s) */
+double guard_reveal_at(const char *id);                /* when it was shown clear, 0: never (so: still blurred) */
+/* OK on a guarded card: 1 — the key stops there and the card is shown clear (its blur fading off, its eye going, as a
+   hidden episode's still does); the next OK, and every later card of this title, opens it as any other. pg: the guide
+   where the caller has it (NULL: weighed by its words and genres, or the verdict already kept) */
+int guard_ask_open(const Item *it, const ParGuide *pg);
+
 /* the content guard's packs, read once from the asset (assets/guard_themes.json), the built-in words
    beside them: the asset's list is fuller, and the app reads English labels and translates at the draw */
 void guard_init(const char *assetDir);
@@ -82,4 +92,12 @@ int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int ou
    GUARD_W_NONE: clear or cf->why off). Kept per title: a card seen without its guide is weighed
    again when the guide comes */
 int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *why);
+/* the cards kept quiet elsewhere (a background trailer's title, a search result): the person's rules read now, and the
+   answer — 1: this title's art or words guard and it has not been asked to see it. A card the boards have weighed with
+   its guide keeps that verdict; here it is made from the words and the genres the title carries */
+static inline int guard_quiet(const Item *it) {
+  if (!it || !it->id[0]) return 0;
+  GuardConf g; guard_conf(&g); if (!g.mode) return 0;
+  if (guard_reveal_at(it->id)) return 0;
+  return guard_check(it, NULL, &g, NULL); }
 #endif

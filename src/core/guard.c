@@ -6,6 +6,10 @@
 #include <strings.h>
 #include "cJSON.h"
 
+/* the app's clock, for the moment a title was shown clear (core/app.c): named here rather than taking core/app.h and
+   its whole animation and player world into a module the tests build on its own */
+double app_now(void);
+
 /* the packs, in their order; the ids are what guard_themes.json and (later) the store use */
 static const struct { const char *id, *name; int cat; } TH[GUARD_THEMES] = {
   { "romance",  "Romance & sexuality",  PG_NUDITY    },
@@ -204,13 +208,13 @@ static struct { int mode, level, cats, themes, text, why; char genres[256]; } cu
 int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *why) {
   if (why) *why = GUARD_W_NONE;
   if (!it || !it->id[0] || !cf || !cf->mode) return 0;
+  const char *gn = cf->genres ? cf->genres : ""; /* (the blocked genres are compared, never copied: a card weighed many times a frame) */
   if (have && (cur.mode != cf->mode || cur.level != cf->level || cur.cats != cf->cats ||
-      cur.themes != cf->themes || cur.text != cf->text || cur.why != cf->why ||
-      strcmp(cur.genres, cf->genres ? cf->genres : ""))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting moved: every verdict is made again */
-  have = 1; cur.mode = cf->mode; cur.level = cf->level; cur.cats = cf->cats; cur.themes = cf->themes;
-  cur.text = cf->text; cur.why = cf->why; snprintf(cur.genres, sizeof cur.genres, "%s", cf->genres ? cf->genres : "");
+      cur.themes != cf->themes || cur.text != cf->text || cur.why != cf->why || strcmp(cur.genres, gn))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting moved: every verdict is made again */
   Gc *e = NULL; for (int i = 0; i < GCn; i++) if (!strcmp(GC[i].id, it->id)) { e = &GC[i]; break; }
-  if (e && (e->haspg || !pg)) { if (why) *why = e->why; return e->guarded; }
+  if (e && (e->haspg || !pg)) { if (why) *why = e->why; return e->guarded; } /* its verdict stands: nothing copied, nothing weighed */
+  have = 1; cur.mode = cf->mode; cur.level = cf->level; cur.cats = cf->cats; cur.themes = cf->themes;
+  cur.text = cf->text; cur.why = cf->why; snprintf(cur.genres, sizeof cur.genres, "%s", gn);
   int sc[PG_CATS], src[PG_CATS], hi = guard_scores_w(it, pg, cf, sc, src), cut = guard_cut(cur.level), w = GUARD_W_NONE;
   for (int c = 0; c < PG_CATS && hi >= cut; c++) if ((cur.cats & (1 << c)) && sc[c] >= cut) { w = src[c]; break; } /* the first category over the line names itself; a pack that got it there says its own name */
   if (!e) { e = &GC[GCpos]; GCpos = (GCpos + 1) % GC_N; if (GCn < GC_N) GCn++; snprintf(e->id, sizeof e->id, "%s", it->id); }
@@ -218,3 +222,30 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
   if (why) *why = e->why;
   return e->guarded;
 }
+
+/* ---- shown clear on request (OK on a guarded card): by id, for the running app. Its blur fades off over 0.55 s,
+   the same breath a hidden episode's still takes (ui/spoil.c draws it) ---- */
+#define GR_N 128
+static struct { char id[SB_ID]; double at; } GR[GR_N]; static int GRn, GRpos;
+
+void guard_reveal(const char *id) {
+  if (!id || !*id) return;
+  for (int i = 0; i < GRn; i++) if (!strcmp(GR[i].id, id)) { GR[i].at = app_now(); return; }
+  int k = GRn < GR_N ? GRn++ : GRpos; GRpos = (GRpos + 1) % GR_N;
+  snprintf(GR[k].id, sizeof GR[k].id, "%s", id); GR[k].at = app_now(); }
+
+double guard_reveal_at(const char *id) {
+  if (!id) return 0;
+  for (int i = 0; i < GRn; i++) if (!strcmp(GR[i].id, id)) return GR[i].at;
+  return 0; }
+
+/* OK on a guarded card: the key stops there and the card is shown clear, as a hidden episode's still is on its page.
+   What guarded it is logged, for this is where the person says they want the title after all */
+int guard_ask_open(const Item *it, const ParGuide *pg) {
+  if (!it || !it->id[0]) return 0;
+  GuardConf g; guard_conf(&g); if (!g.mode) return 0;
+  if (guard_reveal_at(it->id)) return 0;
+  int w = GUARD_W_NONE; if (!guard_check(it, pg, &g, &w)) return 0;
+  guard_reveal(it->id);
+  fprintf(stderr, "[guard] %s — %s — shown clear: it opens as any other\n", it->id, w == GUARD_W_NONE ? "the rules" : guard_why_name(w));
+  return 1; }

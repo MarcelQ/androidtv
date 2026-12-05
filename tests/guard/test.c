@@ -8,6 +8,16 @@
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 
+/* guard.c keeps when a title was shown clear on the app's clock, and its rules are read from the store: both stand in
+   here — a clock the test moves by hand, and a few keys the rules read as if a person had set them */
+static double clk = 1000; double app_now(void); double app_now(void) { return clk; }
+static struct { const char *k, *v; } svals[8]; static int nsval;
+const char *store_get(const char *key, const char *def);
+const char *store_get(const char *key, const char *def) {
+  for (int i = 0; i < nsval; i++) if (!strcmp(svals[i].k, key)) return svals[i].v;
+  return def; }
+static void sset(const char *k, const char *v) { for (int i = 0; i < nsval; i++) if (!strcmp(svals[i].k, k)) { svals[i].v = v; return; } svals[nsval].k = k; svals[nsval].v = v; nsval++; }
+
 static int ids;
 static Item mk(const char *name, const char *desc, const char *genres) {
   Item it; memset(&it, 0, sizeof it);
@@ -123,6 +133,25 @@ int main(void) {
   { Item it = mk("Score", "drugs, a crime, guns, a bombing and blood", "Crime"); /* strong and hint words in one pack: three */
     GuardConf b = cf(1, 1); int out[PG_CATS], hi = guard_scores(&it, NULL, &b, out);
     CHECK(out[PG_DRUGS] == 3); CHECK(out[PG_VIOLENCE] == 3); CHECK(hi == 3); }
+
+  /* --- shown clear on request (OK on a guarded card): kept by title, for the running app --- */
+  sset("guardMode", "blur"); sset("guardLevel", "balanced");                    /* the store's words, as a person left them */
+  { Item it = mk("The Wishing Grave", "a demon, a possession and a rite", NULL);
+    GuardConf b = cf(1, 1);
+    CHECK(verdict(&it, NULL, &b) == 1);                                         /* guarded: its card keeps the picture back */
+    CHECK(guard_reveal_at(it.id) == 0);                                         /* never asked for */
+    CHECK(guard_quiet(&it) == 1);                                               /* its trailer sleeps, its words are out of focus */
+    CHECK(guard_ask_open(&it, NULL) == 1);                                      /* OK: the key stops there, the card is shown clear */
+    CHECK(guard_reveal_at(it.id) > 0);
+    CHECK(guard_quiet(&it) == 0);                                               /* its art, its words and its moving picture are its own again */
+    CHECK(guard_ask_open(&it, NULL) == 0);                                      /* the next OK opens it, as any other title */
+    clk += 300; CHECK(guard_reveal_at(it.id) > 0 && guard_quiet(&it) == 0); }    /* and it stays so across rows and screens */
+  { Item plain = mk("Salem Rites", "a coven and a samhain", NULL);
+    CHECK(guard_quiet(&plain) == 1);                                            /* another title is still kept back */
+    sset("guardMode", "off");
+    CHECK(guard_quiet(&plain) == 0 && guard_ask_open(&plain, NULL) == 0);        /* the rules off: nothing is kept back, and OK opens at once */
+    sset("guardMode", "hide");
+    CHECK(guard_quiet(&plain) == 1 && guard_reveal_at(plain.id) == 0); }         /* ...and on again, as the person left it (its cards: hide takes them, blur hides them) */
 
   printf("guard: ok\n");
   printf("%d failure(s)\n", fails);

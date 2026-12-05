@@ -21,6 +21,9 @@
 #include "core/app.h"
 #include "core/json.h"
 #include "core/stremio.h"
+#include "core/guard.h"
+#include "ui/spoil.h"
+#include "ui/sound.h"
 #include "screens/player.h"
 #include <strings.h>
 #include <math.h>
@@ -56,6 +59,9 @@ static struct {
   ItemList coll; int collDone;                 /* TMDB's collections for the query (Harry Potter, Dune...) */
   struct { float x0, y0; double moveAt, revealAt; } cs[SMAX]; /* each shown card: where it slides from, when its poster shows (in order) */
   struct { Item it; char pu[512]; float x, y; double goneAt; } gh[SMAX]; int ngh; /* titles leaving: a short fade where they were */
+  /* the content guard (core/guard.c): Hide mode's count for the query shown now, and the titles already counted among
+     them (the same title comes from several catalogs, and is named once); the note about them says where their rules are */
+  char gq[48], gdrop[12][SB_ID]; int ngdrop, gHid; double gNoteAt;
 } S;
 static int rows_of(void) { return (NK + SCOLS - 1) / SCOLS; }
 static int key_at(int r, int c) { if (r < rows_of()) return r * SCOLS + c; return NK + (c / 2 < 2 ? c / 2 : 2); } /* the last row: Space, backspace, (clear) */
@@ -113,8 +119,32 @@ static int notice_item(const Item *it) {
   for (int i = 0; i < 8; i++) if (!strncmp(it->id, TP[i], strlen(TP[i])) && (i || (it->id[2] >= '0' && it->id[2] <= '9'))) return 0;
   return has_word(it->name, NM, 6);
 }
-static int build(Item *out) { int n = 0;
-  #define ADD(it) do { int dup = notice_item(it); for (int d = 0; d < n; d++) if (same_title(&out[d], (it))) dup = 1; if (!dup && (it)->id[0] && n < SMAX) out[n++] = *(it); } while (0)
+/* the content guard (core/guard.c) over the results: Hide mode takes a guarded title out of the list before it is laid
+   out, as it does on Discover; a title the person asked to see (OK on its card, on Home or here) stays where it was.
+   A link typed in and a collection are never weighed: the guard is for the titles the catalogs send */
+static int guard_drops(const Item *it, const GuardConf *g) {
+  if (g->mode != 2) return 0;
+  if (!strcmp(it->type, "link") || !strcmp(it->type, "collection")) return 0;
+  if (guard_reveal_at(it->id)) return 0;
+  return guard_check(it, NULL, g, NULL); }
+/* taken out, and said once: several catalogs send the same title */
+static int guard_take(const Item *it, const GuardConf *g) {
+  if (!guard_drops(it, g)) return 0;
+  for (int d = 0; d < S.ngdrop; d++) if (!strcmp(S.gdrop[d], it->id)) return 1;
+  if (S.ngdrop < (int)(sizeof S.gdrop / sizeof S.gdrop[0])) snprintf(S.gdrop[S.ngdrop++], SB_ID, "%s", it->id);
+  S.gHid++; return 1; }
+/* the same line Discover gives: how many went, and where the rule that took them lives */
+static void guard_said(void) {
+  if (S.gHid <= 0 || app_now() - S.gNoteAt < 25) return; S.gNoteAt = app_now();
+  char n[12]; snprintf(n, sizeof n, "%d", S.gHid);
+  toast(T1("{n} guarded titles hidden — their rules: Settings, General, Content guard", "n", n), 6500, NULL); }
+/* the rules moved while these results stood (the settings page, another profile): 1 once, so the list is made again */
+static int guard_moved(const GuardConf *g) { char now[400]; static char last[400];
+  snprintf(now, sizeof now, "%d|%d|%d|%d|%d|%d|%s", g->mode, g->level, g->cats, g->themes, g->text, g->why, g->genres ? g->genres : "");
+  int m = strcmp(last, now); snprintf(last, sizeof last, "%s", now); return m; }
+static int build(Item *out) { int n = 0; GuardConf gc; guard_conf(&gc);
+  if (strcmp(S.gq, S.q)) { snprintf(S.gq, sizeof S.gq, "%s", S.q); S.ngdrop = 0; S.gHid = 0; } /* a new query: its count starts over */
+  #define ADD(it) do { int dup = notice_item(it); for (int d = 0; d < n; d++) if (same_title(&out[d], (it))) dup = 1; if (!dup && (it)->id[0] && n < SMAX && !guard_take((it), &gc)) out[n++] = *(it); } while (0)
   for (int i = 0; i < S.coll.n && n < 2; i++) ADD(&S.coll.items[i]); /* (the collections the query names, first: what was searched for) */
   for (int i = 0; i < S.top.n && n < SMAX; i++) ADD(&S.top.items[i]);
   for (int j = 0; j < 40 && n < SMAX; j++) for (int c = 0; c < S.ncat && n < SMAX; c++) if (j < S.cat[c].n) ADD(&S.cat[c].items[j]); /* the catalogs take turns */
@@ -143,6 +173,7 @@ static void merge(void) {
   S.final = all; S.loading = !S.final;
   int failed = all && S.topFail; for (int c = 0; c < S.ncat; c++) failed = failed && S.catFail[c]; S.allFailed = failed && !n; /* every source failed: said in the hint line, never as a card */
   if (S.phone && n && SCR == SCR_SEARCH) { S.phone = 0; S.zone = 2; S.ri = 0; topNav.active = 0; } /* typed on the phone: the results take the focus */
+  guard_said(); /* (Hide mode took guarded titles out of these results: said once, with the way back to their rules) */
   results_draw_state();
 }
 /* TMDB's collections whose name holds every word typed (two at most): a card each, opening the collection's page */
@@ -200,7 +231,8 @@ static void phone_tick(void) {
   if (!S.seqKnown) { S.seqKnown = 1; S.seq = sq; return; } /* what was typed before this visit stays out */
   if (sq > S.seq) { S.seq = sq; S.phone = 1; app_glow_kick(); if (is_link(t)) { link_set(t); return; } S.link[0] = 0; snprintf(S.q, sizeof S.q, "%.40s", t); S.livePending = 0; live(); }
 }
-static void enter(const void *p) { (void)p; S.zone = (S.zone == 2 && S.items.n) ? 2 : 0; timer_start(&S.in, 0.42f); results_draw_state(); S.typedAt = app_now() - 0.8; phone_ask(); }
+static void enter(const void *p) { (void)p; S.zone = (S.zone == 2 && S.items.n) ? 2 : 0; timer_start(&S.in, 0.42f); results_draw_state(); S.typedAt = app_now() - 0.8; phone_ask();
+  GuardConf gc; guard_conf(&gc); if (S.items.n && guard_moved(&gc)) { S.gq[0] = 0; merge(); } } /* (the content guard's rules moved while these results stood: made again from the answers in hand, nothing asked afresh) */
 static void kbd_stop(void);
 static void leave(void) { kbd_stop(); } /* Search keeps its query and results for when you come back (the system keyboard put away) */
 static int is_lnk(const Item *it) { return !strcmp(it->type, "link"); }
@@ -256,7 +288,9 @@ static int key(int k) {
     else if (k == K_RIGHT) { if (c < C - 1 && S.ri < S.items.n - 1) S.ri++; }
     else if (k == K_UP) { if (r > 0) S.ri -= C; else if (S.nsug) S.zone = 1; }
     else if (k == K_DOWN) { if (S.ri + C < S.items.n) S.ri += C; else if (r < (S.items.n - 1) / C) S.ri = S.items.n - 1; }
-    else if (k == K_OK) { const Item *it = &S.items.items[S.ri]; if (is_lnk(it)) { play_link(); return 1; } if (is_coll(it)) { DetailParams dp; memset(&dp, 0, sizeof dp); dp.it = *it; app_go(SCR_SIM, &dp, 0); } else app_open_item(it); return 1; }
+    else if (k == K_OK) { const Item *it = &S.items.items[S.ri]; if (is_lnk(it)) { play_link(); return 1; } if (is_coll(it)) { DetailParams dp; memset(&dp, 0, sizeof dp); dp.it = *it; app_go(SCR_SIM, &dp, 0); return 1; }
+      if (guard_ask_open(it, NULL)) { sound_play(SND_TOGGLE); return 1; } /* (a guarded result: OK shows it clear first, as its card does on Home, and it stays shown clear; the next OK opens it) */
+      app_open_item(it); return 1; }
     else if (k == K_BACK) { S.zone = 0; return 1; }
     if (z0 == S.zone && ri0 == S.ri) nudge_start(&S.nudge, k);
   }
@@ -360,7 +394,10 @@ static void draw(void) {
     if (!S.cs[i].revealAt && in) { double prev = i ? S.cs[i - 1].revealAt : 0; if (!i || prev > 0 || now - S.swapAt > 1.2) S.cs[i].revealAt = fmax(fmax(now, S.born[i]), prev + 0.05); } }
   for (int g = 0; g < S.ngh; g++) { float ga = 1 - (float)((now - S.gh[g].goneAt) / 0.18); if (ga <= 0) continue; /* (leaving: a short fade where it was) */
     gfx_opacity_push(ga); GLuint t = S.gh[g].pu[0] ? img_get_shaped(S.gh[g].pu, 236, 354, 16, 0) : 0; if (t) ph_picture(t, S.gh[g].x, S.gh[g].y, 236, 354, 16, WHITE_A(255)); else ph_surface(S.gh[g].x, S.gh[g].y, 236, 354, 16);
-    text_draw(S.gh[g].it.name, rtl ? S.gh[g].x + 236 - 2 : S.gh[g].x + 2, S.gh[g].y + 354 + 12, 25, 600, WHITE_A(217), 0, 232, al); gfx_opacity_pop(); }
+    int gl = !strcmp(S.gh[g].it.type, "link") || !strcmp(S.gh[g].it.type, "collection"); /* (a guarded title leaving: its shade and its words go out of focus with it, never a clear name on the way out) */
+    if (!gl) spoil_guard(&S.gh[g].it, S.gh[g].pu, S.gh[g].x, S.gh[g].y, 236, 354, 16, 40);
+    if (!(gl || spoil_guard_text(&S.gh[g].it, S.gh[g].it.name, rtl ? S.gh[g].x + 236 - 2 : S.gh[g].x + 2, S.gh[g].y + 354 + 12, 232, 1, 25, 600, WHITE_A(217), al, 0)))
+      text_draw(S.gh[g].it.name, rtl ? S.gh[g].x + 236 - 2 : S.gh[g].x + 2, S.gh[g].y + 354 + 12, 25, 600, WHITE_A(217), 0, 232, al); gfx_opacity_pop(); }
   for (int pass = 0; pass < 2; pass++) for (int i = 0; i < S.items.n && i < SMAX; i++) { if ((i == fi) != pass) continue; /* the focused poster last, over its neighbours as it grows */
     float x, y; card_xy(i, &x, &y); const Item *it = &S.items.items[i]; const TmdbLoc *L = is_coll(it) || is_lnk(it) ? NULL : tmdb_loc(it->type, it->id, 1);
     float ba = (float)((now - S.born[i]) / 0.24); if (ba <= 0) continue; ba = ba >= 1 ? 1 : 1 - powf(1 - ba, 2); if (ba < 1) gfx_opacity_push(ba); /* (its own fade, once, after the one before) */
@@ -375,11 +412,14 @@ static void draw(void) {
     else if (gone && ra > 0) card_standin(it, x, y, 236, 354, 16, 0, is_coll(it) ? 44 : 0); /* (a collection: its tag stays clear) */
     else if (ra < 1 && !is_lnk(it)) { if (gone) ph_surface(x, y, 236, 354, 16); else ph_picture(0, x, y, 236, 354, 16, WHITE_A(255)); } /* (its turn not come: the waiting surface) */
     if (ra > 0 && tex[i]) { if (ra < 1) gfx_opacity_push(ra); ph_picture(tex[i], x, y, 236, 354, 16, WHITE_A(255)); if (ra < 1) gfx_opacity_pop(); }
+    if (ra > 0 && !is_lnk(it) && !is_coll(it)) spoil_guard(it, srcs[i], x, y, 236, 354, 16, 40); /* (the content guard's shade over the poster it stands on: the very blur, eye and reason a hidden episode's still takes, so the card reads as the app's own) */
     if (is_coll(it)) { const char *tg = T("Collection"); float fs = 18, tw = text_width(tg, fs, 700, 0.2f), h = 32, w = 12 + 8 + 8 + tw + 12, px = rtl ? x + 236 - 12 - w : x + 12, py = y + 354 - 12 - h; /* a collection: the app's glass tag on its poster */
       gfx_rrect(px, py, w, h, h / 2, BLACK_A(165)); gfx_ring(px, py, w, h, h / 2, 1.2f, WHITE_A(44)); gfx_circle(px + 12 + 4, py + h / 2, 4, ACC2 | 0xff000000u); text_draw(tg, px + 12 + 8 + 8, py + (h - text_line_height(fs)) / 2, fs, 700, WHITE_A(240), 0.2f, 0, ALIGN_LEFT); }
     if (pass && hp > 0 && !is_coll(it)) hold_trace_draw(x, y, 236, 354, 16, ease_apply(EASE_IN_OUT, hp));
     lift_end(lk, x, y, 236, 354, 16);
-    hit_add(x, y, 236, 354 + 12 + 32, res_focus, NULL, i, 0); text_draw(L && L->name && L->name[0] ? L->name : it->name, rtl ? x + 236 - 2 : x + 2, y + 354 + 12, 25, 600, pass ? WHITE_A(255) : WHITE_A(217), 0, 232, al); if (ba < 1) gfx_opacity_pop(); }
+    hit_add(x, y, 236, 354 + 12 + 32, res_focus, NULL, i, 0); const char *rn = L && L->name && L->name[0] ? L->name : it->name; /* (guarded: its name out of focus with its poster, whole once it is asked for) */
+    if (is_lnk(it) || is_coll(it) || !spoil_guard_text(it, rn, rtl ? x + 236 - 2 : x + 2, y + 354 + 12, 232, 1, 25, 600, pass ? WHITE_A(255) : WHITE_A(217), al, 0))
+      text_draw(rn, rtl ? x + 236 - 2 : x + 2, y + 354 + 12, 25, 600, pass ? WHITE_A(255) : WHITE_A(217), 0, 232, al); if (ba < 1) gfx_opacity_pop(); }
 
   gfx_offset_pop(); gfx_opacity_pop(); gfx_clip_pop();
   gfx_offset_pop(); gfx_opacity_pop();
