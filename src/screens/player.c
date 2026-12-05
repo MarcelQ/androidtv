@@ -771,8 +771,7 @@ static void auto_sub_(void) {
    reading quietly). Only what this app can read: its own plain and SubStation lines, and a file's text track it
    reads; never the tracks the TV draws itself or picture subtitles (their words never pass through here). The
    words ride the subtitles' time domain, so Auto-sync and the Delay setting are followed as they are. Its own button
-   in the controls row (beside the audio), the subtitles tray's Style/Delay tab and Settings ▸ Audio and subtitles all
-   carry the switches; one store key for all three. ---- */
+   in the controls row (beside the audio) and Settings ▸ Audio and subtitles carry the switches; one store key for all three. ---- */
 static int pm_mode(void) { const char *v = store_get("wordShield", "off"); return !strcmp(v, "sound") ? 1 : !strcmp(v, "words") ? 2 : !strcmp(v, "both") ? 3 : 0; }
 static int pm_mutes(void) { int m = pm_mode(); return m == 1 || m == 3; } /* the sound half: Block Audio, or Block Both */
 static int pm_dots(void) { int m = pm_mode(); return m == 2 || m == 3; }  /* the words half: Block Subtitles, or Block Both */
@@ -1924,11 +1923,6 @@ static void tray_data(void) {
     { int sc = P.isTrailer ? 0 : player_sub_scope(); /* what the subtitles shown can't take: greyed, one line why (styled lines keep their colours and boxes; pictures, or lines the TV draws, take nothing) */
       if (sc) { for (int i = 0; i < cs->n; i++) { TItem *y = &cs->items[i]; if (y->tool && strcmp(y->u, "studio") && (strcmp(y->u, "assstyle") || sc == 2) && (sc == 2 || !strcmp(y->u, "color") || !strcmp(y->u, "bg") || !strcmp(y->u, "font") || !strcmp(y->u, "fontar"))) y->grey = 1; }
         x = col_add(cs, 0); snprintf(x->lb, 200, "%s", sc == 2 ? (sub_pictures() ? T("These subtitles are pictures: their look can\xe2\x80\x99t be changed.") : T("The TV draws these subtitles: their look can\xe2\x80\x99t be changed.")) : T("Styled subtitles keep their own fonts, colours and background.")); } }
-    if (!P.isTrailer) { /* the profanity blocker, at hand with the subtitles: one press the next setting; what its hush covers (the word, or the whole subtitle line); and how long the hush holds */
-      int shm = pm_mode(); const char *slen = store_get("wordShieldLen", "normal"), *scp = store_get("wordShieldScope", "word");
-      x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Profanity blocker")); snprintf(x->vl, 48, "%s", !shm ? T("Off") : shm == 1 ? T("Block Audio") : shm == 2 ? T("Block Subtitles") : T("Audio & Subtitles")); snprintf(x->u, 1024, "shld");
-      x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Block span")); snprintf(x->sub, 120, "%s", T("Word or whole line")); snprintf(x->vl, 48, "%s", !strcmp(scp, "line") ? T("Whole line") : T("Per word")); snprintf(x->u, 1024, "shldscope");
-      x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Block length")); snprintf(x->sub, 120, "%s", !strcmp(scp, "line") ? T("Around the whole line") : T("Around each rude word")); snprintf(x->vl, 48, "%s", !strcmp(slen, "short") ? T("Short") : !strcmp(slen, "long") ? T("Long") : T("Normal")); snprintf(x->u, 1024, "shldlen"); }
     if (!P.isTrailer && !strncmp(P.curSub, "ext:", 4)) { x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Auto-sync")); snprintf(x->sub, 120, "%s", SY.st); snprintf(x->u, 1024, "sync"); } /* a downloaded subtitle: lined up with the file's own */
     x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Adjust")); snprintf(x->sub, 120, "%s", T("While you watch")); snprintf(x->u, 1024, "dlyopen"); /* the small card at the top: the film stays in view */
     x = col_add(cd, 4); x->tool = 1; x->d = 0; snprintf(x->lb, 200, "%s", T("Reset")); snprintf(x->u, 1024, "dly"); }
