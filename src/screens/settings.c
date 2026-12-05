@@ -83,7 +83,7 @@ static const Opt OUTL[] = { { "#000000", "Black" }, { "#ffffff", "White" } };
 static const Opt SPOILO[] = { { "off", "Off" }, { "blur", "Blur pictures" }, { "hide", "Blur pictures and text" } };
 static const Opt BGS[] = { { "0", "None" }, { "1", "Solid" }, { ".6", "Transparent" } };
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
-static const Opt SHLD[] = { { "off", "Off" }, { "sound", "Block Audio" }, { "words", "Block Subtitles" } }; /* the profanity blocker: hush rude words, and dot them in the subtitles too */
+static const Opt SHLD[] = { { "off", "Off" }, { "sound", "Block Audio" }, { "words", "Block Subtitles" }, { "both", "Block Both" } }; /* the profanity blocker: hush rude words, dot them in the subtitles, or both halves together */
 static const Opt SS_OPTS[] = { { "0", "Off" }, { "1", "1 min" }, { "2", "2 min" }, { "5", "5 min" }, { "10", "10 min" } };
 static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "graphite", "Graphite" } };
 static const Opt TRP[] = { { "bg", "Behind Home" }, { "card", "In the poster" } };
@@ -104,7 +104,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 12
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[8], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[9], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -263,7 +263,7 @@ static void play_layout(void) {
     for (int i = 0; i < ncat; i++) if (cats[i].opts == lookS) cats[i].prev = "look"; set_count(lookS, n); }
   set_count(traktS, trakt_opts());
   set_count(supS, about_opts());
-  set_count(audS, strcmp(store_get("uiSound", "true"), "false") ? 8 : 7); /* the sound level: its last row, only while the sounds are on (the blocker and its length rows stay in front of it) */
+  set_count(audS, strcmp(store_get("uiSound", "true"), "false") ? 9 : 8); /* the sound level: its last row, only while the sounds are on (the blocker, span and length rows stay in front of it) */
 }
 static void usb_row(void) {
   Setting *s = &playBase[5]; UsbDrive d; usbSeen = usb_serial();
@@ -304,11 +304,13 @@ static void build(void) {
     set_s(&audS[0], "defaultAudioTrack", "Default audio language", "", AUDO, NLANGOPTS, "orig"); }
   set_s(&audS[3], "dtsMode", "DTS sound", "Auto finds out what this TV plays. Convert if you are not sure. Off leaves it to the TV", DTSM, 3, "auto");
   set_s(&audS[4], "uiSound", "Interface sounds", "A soft click as you move between titles", OO, 2, "true");
-  { set_s(&audS[5], "wordShield", "Profanity blocker", "The sound goes quiet through rude words in the subtitles; “Block Subtitles” dots them there too. Each hush holds the word's own length, placed where it sits in the line. Needs subtitles this app can read — with none chosen it loads them quietly, showing nothing", SHLD, 3, "off"); }
+  { set_s(&audS[5], "wordShield", "Profanity blocker", "“Block Audio”: the sound goes quiet through rude words in the subtitles. “Block Subtitles”: dots them over there, the sound as it is. “Block Both”: together. Needs subtitles this app can read — with none chosen, the audio half loads them quietly, showing nothing", SHLD, 4, "off"); }
   { static const Opt SHLEN[] = { { "short", "Short" }, { "normal", "Normal" }, { "long", "Long" } };
-    set_s(&audS[6], "wordShieldLen", "Block length", "How long the hush holds around each rude word: the word's own size, plus a breath before and after", SHLEN, 3, "normal"); }
+    set_s(&audS[6], "wordShieldLen", "Block length", "How long the hush holds: the blocked word's or line's own size, plus a breath before and after", SHLEN, 3, "normal"); }
+  { static const Opt SHSCO[] = { { "word", "Per word" }, { "line", "Whole line" } };
+    set_s(&audS[7], "wordShieldScope", "Block span", "Per word: the hush sits where the rude word sits, the line's moment split by its place. Whole line: the whole subtitle line that holds a rude word goes quiet", SHSCO, 2, "word"); }
   { int v = atoi(store_get("uiSoundVol", "10")); if (v > 40) store_set("uiSoundVol", "40"); else if (v % 5 || v < 5) { char b[8]; snprintf(b, sizeof b, "%d", v < 5 ? 5 : (v + 2) / 5 * 5); store_set("uiSoundVol", b); } } /* (a level from before, or a phone's: the nearest one here, 40 at most) */
-  set_s(&audS[7], "uiSoundVol", "Interface sound level", "Of the TV\xe2\x80\x99s volume", UIVOL, 8, "10"); audS[7].sub = 1; /* (under the sounds, while they are on: play_layout) */
+  set_s(&audS[8], "uiSoundVol", "Interface sound level", "Of the TV\xe2\x80\x99s volume", UIVOL, 8, "10"); audS[8].sub = 1; /* (under the sounds, while they are on: play_layout) */
   set_s(&lookAcc, "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, look_def("accent")); /* first, right under its picture */
   set_s(&lookB[1], "clockFormat", "Clock", "24-hour or 12-hour time, everywhere the app shows it", CLOCKO, 2, look_def("clockFormat"));
   set_s(&lookB[2], "spoilers", "Spoilers", "", SPOILO, 3, look_def("spoilers")); /* the episodes not watched yet: their stills blurred, and their descriptions too if asked */
@@ -328,7 +330,7 @@ static void build(void) {
     { "General", "Playback", "set_play", "Best stream, next episode, torrents", NULL, playS, 6, 0 }, /* (the counts: play_layout) */
     { "General", home_rows_only() ? "Arrange rows" : "Home Studio", "pf_edit", "", "hdemo", NULL, 0, 0, 2 }, /* (the tab itself opens it, on Home; its page, the studio playing) */
     { "General", "Player Studio", "ps_picture", "", "pdemo", NULL, 0, 0, 1 }, /* (the tab itself opens it; its page, the studio playing) */
-    { "General", "Audio and subtitles", "set_aud", "Audio and subtitle languages, DTS, interface sounds", NULL, audS, 8, 0 }, /* (how subtitles look: Player Studio; the counts: play_layout) */
+    { "General", "Audio and subtitles", "set_aud", "Audio and subtitle languages, DTS, interface sounds", NULL, audS, 9, 0 }, /* (how subtitles look: Player Studio; the counts: play_layout) */
     { "General", "Appearance", "set_look", "Accent colour, screensaver, clock, trailers", "look", lookS, 6, 0 }, /* (only where Home cannot be customised whole: Home Studio holds all of it) */
     { "Account and system", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Profiles", "wn_people", "", NULL, profS, prof_opts(), 0 },
