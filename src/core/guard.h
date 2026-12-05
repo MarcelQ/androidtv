@@ -6,8 +6,10 @@
    Verdicts are kept per title id (the boards re-render constantly); a changed setting drops them. */
 #ifndef SB_GUARD_H
 #define SB_GUARD_H
+#include <string.h>
 #include "core/stremio.h"
 #include "core/parental.h"
+#include "core/store.h"
 
 /* the theme packs, in the order assets/guard_themes.json keeps them (the store's lists follow it);
    each guards in one parental category (guard_theme_cat) */
@@ -24,6 +26,13 @@ enum { GG_HORROR, GG_TRUECRIME, GG_CRIME, GG_WAR, GG_EROTIC, GG_ANIME };
 const char *guard_genre_name(int i);
 int guard_genre_cat(int i);                           /* the category blocking it guards */
 
+/* the store's lists (core/store.c: guardCat, guardThemes): comma-separated indexes ("0,1,3,4");
+   the blocked genres ride as their names ("Horror,True crime"), as the catalogs name them */
+int guard_list(const char *csv, int max);             /* -> bits; NULL csv: -1 (nothing kept: the caller takes the level's default) */
+void guard_list_str(int bits, char *out, size_t cap);
+int guard_genres_bits(const char *names);             /* the blocked genre list as bits over GUARD_GENRES */
+void guard_genres_list(int bits, char *out, size_t cap);
+
 typedef struct {
   int mode;                                           /* 0 off, 1 blur, 2 hide */
   int level;                                          /* 0 gentle (severe only), 1 balanced, 2 strict (a single hint) */
@@ -38,14 +47,39 @@ int guard_def_cats(int level);                        /* what a level turns on w
 int guard_def_themes(int level);
 int guard_def_text(int level);
 
-/* read assets/guard_themes.json once (the app calls it at start with plat_asset_dir()); NULL: only the
-   words built in, which is what the tests lean on */
+/* what the person in use has set, read from their store keys (guardMode off|blur|hide, guardLevel
+   gentle|balanced|strict, guardCat and guardThemes as index lists, guardGenres by name, guardText
+   and guardWhy true/false). A list never written takes that level's defaults; written empty means
+   none. The boards ask it per list, the settings per row: the store's read is a hash lookup */
+static inline void guard_conf(GuardConf *g) {
+  const char *m = store_get("guardMode", "off"), *lv = store_get("guardLevel", "balanced");
+  memset(g, 0, sizeof *g);
+  g->mode = !strcmp(m, "blur") ? 1 : !strcmp(m, "hide") ? 2 : 0;
+  g->level = !strcmp(lv, "gentle") ? 0 : !strcmp(lv, "strict") ? 2 : 1;
+  int b = guard_list(store_get("guardCat", NULL), PG_CATS); g->cats = b >= 0 ? b : guard_def_cats(g->level);
+  b = guard_list(store_get("guardThemes", NULL), GUARD_THEMES); g->themes = b >= 0 ? b : guard_def_themes(g->level);
+  g->genres = store_get("guardGenres", "");
+  const char *t = store_get("guardText", NULL); g->text = t ? strcmp(t, "false") : guard_def_text(g->level);
+  g->why = strcmp(store_get("guardWhy", "true"), "false") != 0;
+}
+
+/* the content guard's packs, read once from the asset (assets/guard_themes.json), the built-in words
+   beside them: the asset's list is fuller, and the app reads English labels and translates at the draw */
 void guard_init(const char *assetDir);
+
+/* the reason a card guards (guard_check's *why): a score's source, so the card's tag says what it was —
+   a pack's own name, never folded into the category its words guard (a "Pagan holidays" guard reads
+   "Pagan holidays", not "Frightening scenes") */
+#define GUARD_W_CAT(c) (c)                          /* 0..PG_CATS-1: the guide's level or a blocked genre in that category */
+#define GUARD_W_THEME(t) (PG_CATS + (t))            /* the words of theme pack t */
+#define GUARD_W_NONE (-1)
+const char *guard_why_name(int w);                  /* English label (the drawer wraps it in T()); "" when unknown */
 
 /* the score of every category (out[PG_CATS], 0..3): the guide's levels, the packs over the name and
    the summary, a blocked genre an instant 3; returns the highest. pg NULL: the guide has not come yet */
 int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS]);
-/* the verdict for a card: 1 guard (blur or hide), and in *cat the category that said so (-1: clear),
-   when cf->why. Kept per title: a card seen without its guide is weighed again when the guide comes */
-int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *cat);
+/* the verdict for a card: 1 guard (blur or hide), and in *why what said so (a GUARD_W_* above,
+   GUARD_W_NONE: clear or cf->why off). Kept per title: a card seen without its guide is weighed
+   again when the guide comes */
+int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *why);
 #endif

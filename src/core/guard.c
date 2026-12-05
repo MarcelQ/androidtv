@@ -149,31 +149,60 @@ static int has_genre(const char *list, const char *g) {
   return 0;
 }
 
-int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS]) {
-  for (int i = 0; i < PG_CATS; i++) out[i] = 0;
+static const char *const CAT_EN[PG_CATS] = { "Nudity", "Violence", "Profanity", "Drugs and alcohol", "Frightening scenes" }; /* the guide's own words, as parental.c names them (the reviews' translations) */
+const char *guard_why_name(int w) {
+  if (w < 0) return "";
+  if (w < PG_CATS) return CAT_EN[w]; /* (the guide's own words, the reviews' keys: the drawer wraps all of this in T()) */
+  if (w < PG_CATS + GUARD_THEMES) return guard_theme_name(w - PG_CATS); /* a pack says its own name: a holiday guard reads "Pagan holidays", never "Frightening scenes" */
+  return "";
+}
+
+/* src[PG_CATS] (which guard_check asks for): what gave each category its score, as a GUARD_W_* —
+   the last one to speak at the height it stands (a pack that reaches the line names itself) */
+static int guard_scores_w(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS], int src[PG_CATS]) {
+  for (int i = 0; i < PG_CATS; i++) { out[i] = 0; if (src) src[i] = GUARD_W_NONE; }
   if (!cf || !cf->mode) return 0;
   if (pg) for (int k = 0; k < pg->n; k++)
-    if (pg->cat[k] >= 0 && pg->cat[k] < PG_CATS && (cf->cats & (1 << pg->cat[k]))) out[pg->cat[k]] = pg->lvl[k]; /* mild 1, moderate 2, severe 3, as the guide gives them */
+    if (pg->cat[k] >= 0 && pg->cat[k] < PG_CATS && (cf->cats & (1 << pg->cat[k]))) { out[pg->cat[k]] = pg->lvl[k]; if (src) src[pg->cat[k]] = GUARD_W_CAT(pg->cat[k]); } /* mild 1, moderate 2, severe 3, as the guide gives them */
   if (cf->text) for (int t = 0; t < GUARD_THEMES; t++) {
     if (!(cf->themes & (1 << t)) || !(cf->cats & (1 << TH[t].cat))) continue;
-    int s = pack_score(t, it); if (s > out[TH[t].cat]) out[TH[t].cat] = s;
+    int c = TH[t].cat, s = pack_score(t, it);
+    if (s > out[c]) out[c] = s;
+    if (src && s && s >= out[c]) src[c] = GUARD_W_THEME(t); /* at the height the score stands, the pack may name itself: a holiday guard reads "Pagan holidays" even where the guide has a moderate too */
   }
   if (cf->genres && *cf->genres) for (int g = 0; g < GUARD_GENRES; g++)
-    if ((cf->cats & (1 << GG[g].cat)) && has_genre(cf->genres, GG[g].name) && has_genre(it->genres, GG[g].name)) out[GG[g].cat] = 3; /* a blocked genre: no scoring about it */
+    if ((cf->cats & (1 << GG[g].cat)) && has_genre(cf->genres, GG[g].name) && has_genre(it->genres, GG[g].name)) { out[GG[g].cat] = 3; if (src) src[GG[g].cat] = GUARD_W_CAT(GG[g].cat); } /* a blocked genre: no scoring about it */
   int hi = 0;
   for (int c = 0; c < PG_CATS; c++) if ((cf->cats & (1 << c)) && out[c] > hi) hi = out[c];
   return hi;
 }
+int guard_list(const char *csv, int max) {
+  if (!csv) return -1;
+  int bits = 0; const char *p = csv;
+  while (*p) { char *e; long v = strtol(p, &e, 10); if (e == p) { p++; continue; } if (v >= 0 && v < max) bits |= 1 << (int)v; p = e; }
+  return bits;
+}
+void guard_list_str(int bits, char *out, size_t cap) {
+  out[0] = 0;
+  for (int i = 0; bits; i++, bits >>= 1) if (bits & 1) { size_t l = strlen(out); if (l + 8 > cap) break; snprintf(out + l, cap - l, "%s%d", l ? "," : "", i); }
+}
+int guard_genres_bits(const char *names) { int b = 0; for (int g = 0; g < GUARD_GENRES; g++) if (has_genre(names, GG[g].name)) b |= 1 << g; return b; }
+void guard_genres_list(int bits, char *out, size_t cap) {
+  out[0] = 0;
+  for (int g = 0; g < GUARD_GENRES; g++) if (bits & (1 << g)) { size_t l = strlen(out); if (l + strlen(GG[g].name) + 2 > cap) break; snprintf(out + l, cap - l, "%s%s", l ? "," : "", GG[g].name); }
+}
+
+int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS]) { return guard_scores_w(it, pg, cf, out, NULL); }
 
 /* ---- the verdict, kept per title (the boards re-draw a row every frame; a card seen before its
    guide comes is weighed again when it does) ---- */
 #define GC_N 512
-typedef struct { char id[SB_ID]; int guarded, cat, haspg; } Gc;
+typedef struct { char id[SB_ID]; int guarded, why, haspg; } Gc;
 static Gc GC[GC_N]; static int GCn, GCpos;
 static struct { int mode, level, cats, themes, text, why; char genres[256]; } cur; static int have;
 
-int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *cat) {
-  if (cat) *cat = -1;
+int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *why) {
+  if (why) *why = GUARD_W_NONE;
   if (!it || !it->id[0] || !cf || !cf->mode) return 0;
   if (have && (cur.mode != cf->mode || cur.level != cf->level || cur.cats != cf->cats ||
       cur.themes != cf->themes || cur.text != cf->text || cur.why != cf->why ||
@@ -181,11 +210,11 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *ca
   have = 1; cur.mode = cf->mode; cur.level = cf->level; cur.cats = cf->cats; cur.themes = cf->themes;
   cur.text = cf->text; cur.why = cf->why; snprintf(cur.genres, sizeof cur.genres, "%s", cf->genres ? cf->genres : "");
   Gc *e = NULL; for (int i = 0; i < GCn; i++) if (!strcmp(GC[i].id, it->id)) { e = &GC[i]; break; }
-  if (e && (e->haspg || !pg)) { if (cat) *cat = e->cat; return e->guarded; }
-  int sc[PG_CATS], hi = guard_scores(it, pg, cf, sc), cut = guard_cut(cur.level), why = -1;
-  for (int c = 0; c < PG_CATS && hi >= cut; c++) if ((cur.cats & (1 << c)) && sc[c] >= cut) { why = c; break; }
+  if (e && (e->haspg || !pg)) { if (why) *why = e->why; return e->guarded; }
+  int sc[PG_CATS], src[PG_CATS], hi = guard_scores_w(it, pg, cf, sc, src), cut = guard_cut(cur.level), w = GUARD_W_NONE;
+  for (int c = 0; c < PG_CATS && hi >= cut; c++) if ((cur.cats & (1 << c)) && sc[c] >= cut) { w = src[c]; break; } /* the first category over the line names itself; a pack that got it there says its own name */
   if (!e) { e = &GC[GCpos]; GCpos = (GCpos + 1) % GC_N; if (GCn < GC_N) GCn++; snprintf(e->id, sizeof e->id, "%s", it->id); }
-  e->guarded = hi >= cut, e->cat = e->guarded && cur.why ? why : -1, e->haspg = pg != NULL;
-  if (cat) *cat = e->cat;
+  e->guarded = hi >= cut, e->why = e->guarded && cur.why ? w : GUARD_W_NONE, e->haspg = pg != NULL;
+  if (why) *why = e->why;
   return e->guarded;
 }

@@ -85,6 +85,11 @@ int main(void) {
     GuardConf g = cf(2, 0); CHECK(verdict(&it, NULL, &g) == 1);
     GuardConf off = cf(2, 0); off.themes &= ~(1 << GT_HOLIDAYS);
     CHECK(verdict(&it, NULL, &off) == 0); }                           /* the pack switched off: the words sleep */
+  { Item it = mk("Yule Log Fires", "a yule and solstice tale", NULL); /* and when it guards, it names itself: never folded into "Frightening scenes" */
+    int w = 9; GuardConf b = cf(1, 1);
+    CHECK(guard_check(&it, NULL, &b, &w) == 1 && w == GUARD_W_THEME(GT_HOLIDAYS));
+    CHECK(!strcmp(guard_why_name(w), "Pagan holidays"));
+    CHECK(!strcmp(guard_why_name(GUARD_W_CAT(PG_FRIGHT)), "Frightening scenes")); }
   { Item it = mk("The Haunted Heath", "a graveyard and a witch", NULL); /* these words guard even without the holiday pack: the horror pack has them */
     GuardConf off = cf(2, 1); off.themes &= ~(1 << GT_HOLIDAYS);
     CHECK(verdict(&it, NULL, &off) == 1); }

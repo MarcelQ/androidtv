@@ -58,6 +58,7 @@ static int wnBtn; /* About: What's new, beside the update pill, has the focus (U
 static Tween supK; static int supWant; /* the support row: which code shows (0 the coffee, 1 GitHub); OK turns it over */
 #include "ui/img.h"
 #include "core/usb.h"
+#include "core/guard.h"
 
 typedef struct { const char *v, *lb; } Opt;
 typedef struct { char k[160]; char lb[96], ds[200]; const Opt *opts; int nopts; const char *d; int action, info, raw, off, sub, danger; Opt dyn[40]; char dynS[40][64]; } Setting; /* off: greyed, not selectable; danger: an ending (Disconnect), as Log out: under a line, in its red, with its mark */
@@ -81,6 +82,8 @@ static const Opt SIZES[] = { { "0", "72%" }, { "1", "80%" }, { "2", "100%" }, { 
 static const Opt COLORS[] = { { "#ffffff", "White" }, { "#ffe600", "Yellow" }, { "#00e5ff", "Cyan" } };
 static const Opt OUTL[] = { { "#000000", "Black" }, { "#ffffff", "White" } };
 static const Opt SPOILO[] = { { "off", "Off" }, { "blur", "Blur pictures" }, { "hide", "Blur pictures and text" } };
+static const Opt GMODE[] = { { "off", "Off" }, { "blur", "Blur the pictures" }, { "hide", "Hide the titles" } }; /* the content guard (core/guard.c) */
+static const Opt GLEV[] = { { "gentle", "Gentle" }, { "balanced", "Balanced" }, { "strict", "Strict" } };
 static const Opt BGS[] = { { "0", "None" }, { "1", "Solid" }, { ".6", "Transparent" } };
 static const Opt ASSO[] = { { "styled", "Styled" }, { "plain", "Plain" } };
 static const Opt SHLD[] = { { "off", "Off" }, { "sound", "Quiet the sound" }, { "words", "Sound and words" } }; /* the words shield: hush rude words, and dot them in the subtitles too */
@@ -101,10 +104,10 @@ int settings_player_choices(const char *k, const char **v, const char **lb, int 
   for (size_t i = 0; i < sizeof PL / sizeof PL[0]; i++) if (!strcmp(PL[i].k, k)) { int n = PL[i].n < max ? PL[i].n : max; for (int j = 0; j < n; j++) { if (v) v[j] = PL[i].o[j].v; if (lb) lb[j] = PL[i].o[j].lb; } if (def) *def = PL[i].d; return n; }
   if (def) *def = ""; return 0; }
 static int lookList, openLookList; /* Appearance as the plain list (else two rows: Home Studio, All options as a list) */
-#define NCAT 12
+#define NCAT 13
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[7], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[7], guardB[22], guardS[22], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -192,6 +195,7 @@ static int trakt_opts(void) {
   return n;
 }
 static void play_layout(void);
+static void guard_layout(void);
 static void trakt_relayout(void) { play_layout(); S.dirty = 1; }
 static void trakt_go(void); /* (Trakt's card: further down) */
 static int iUsb = 5; /* the USB row's place in Playback */
@@ -264,6 +268,15 @@ static void play_layout(void) {
   set_count(traktS, trakt_opts());
   set_count(supS, about_opts());
   set_count(audS, strcmp(store_get("uiSound", "true"), "false") ? 7 : 6); /* the sound level: its last row, only while the sounds are on (the rude words row stays in front of it) */
+  guard_layout();
+}
+/* the guard's rows: its rules come and go with the mode (the level shows either way, it sets what the
+   defaults would be) */
+static void guard_layout(void) {
+  int on = strcmp(store_get("guardMode", "off"), "off") != 0, n = 0;
+  guardS[n++] = guardB[0]; guardS[n++] = guardB[1];
+  if (on) for (int i = 2; i < 22; i++) guardS[n++] = guardB[i];
+  set_count(guardS, n);
 }
 static void usb_row(void) {
   Setting *s = &playBase[5]; UsbDrive d; usbSeen = usb_serial();
@@ -307,6 +320,24 @@ static void build(void) {
   { set_s(&audS[5], "wordShield", "Rude words", "The sound goes quiet through rude words in the subtitles; “Sound and words” dots them there too. Needs subtitles this app can read — with none chosen it loads them quietly, showing nothing", SHLD, 3, "off"); }
   { int v = atoi(store_get("uiSoundVol", "10")); if (v > 40) store_set("uiSoundVol", "40"); else if (v % 5 || v < 5) { char b[8]; snprintf(b, sizeof b, "%d", v < 5 ? 5 : (v + 2) / 5 * 5); store_set("uiSoundVol", b); } } /* (a level from before, or a phone's: the nearest one here, 40 at most) */
   set_s(&audS[6], "uiSoundVol", "Interface sound level", "Of the TV\xe2\x80\x99s volume", UIVOL, 8, "10"); audS[6].sub = 1; /* (under the sounds, while they are on: play_layout) */
+  /* the content guard (core/guard.c): the mode and the strictness, then what it guards — the guide's
+     five categories, the theme word packs (their toggles and the store's comma lists are one: cur_val
+     and set_val read and write them whole), the blocked genres, and the words themselves — then the
+     reason's tag. Continue Watching, the library and live channels are never guarded; OK always
+     opens a guarded title (a blurred one it first shows clear) */
+  {
+    set_s(&guardB[0], "guardMode", "Guard mode", "Blur a guarded title's picture, or take its card away; its page and playing stay open. OK on a blurred card shows it first. In Hide, Discover keeps a line of how many it hid: that leads back here", GMODE, 3, "off");
+    set_s(&guardB[1], "guardLevel", "Strictness", "Gentle: severe reports and strong words only; Balanced: moderate ones and two hints too; Strict: anything reported, a single hint enough", GLEV, 3, "balanced");
+    static const char *GCAT_LB[PG_CATS] = { "Nudity & romance", "Violence", "Strong language", "Drugs & alcohol", "Frightening scenes" };
+    for (int i = 0; i < PG_CATS; i++) { Setting *s = &guardB[2 + i]; char k[12]; snprintf(k, sizeof k, "__gcat%d", i);
+      set_s(s, k, GCAT_LB[i], "", OO, 2, "true"); s->sub = 1; }
+    for (int i = 0; i < GUARD_THEMES; i++) { Setting *s = &guardB[7 + i]; char k[12]; snprintf(k, sizeof k, "__gth%d", i);
+      set_s(s, k, guard_theme_name(i), i == GT_HOLIDAYS ? "Christmas, Halloween, Easter and the like are treated as frightening themes" : "", OO, 2, "true"); s->sub = 1; } /* (a pack says its own plain name; T() at the draw) */
+    for (int i = 0; i < GUARD_GENRES; i++) { Setting *s = &guardB[14 + i]; char k[12]; snprintf(k, sizeof k, "__ggen%d", i);
+      set_s(s, k, guard_genre_name(i), "", OO, 2, "false"); s->sub = 1; }
+    set_s(&guardB[20], "guardText", "Words in titles and summaries", "The packs' words are looked for in a title's name and summary; the packs' lists are English for now", OO, 2, "true"); guardB[20].sub = 1;
+    set_s(&guardB[21], "guardWhy", "Show the reason", "The blurred card says what guarded it: the guide's category, a theme pack by its own name (\xe2\x80\x9cGuarded \xc2\xb7 Pagan holidays\xe2\x80\x9d), or a blocked genre", OO, 2, "true"); guardB[21].sub = 1;
+  }
   set_s(&lookAcc, "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, look_def("accent")); /* first, right under its picture */
   set_s(&lookB[1], "clockFormat", "Clock", "24-hour or 12-hour time, everywhere the app shows it", CLOCKO, 2, look_def("clockFormat"));
   set_s(&lookB[2], "spoilers", "Spoilers", "", SPOILO, 3, look_def("spoilers")); /* the episodes not watched yet: their stills blurred, and their descriptions too if asked */
@@ -327,6 +358,7 @@ static void build(void) {
     { "General", home_rows_only() ? "Arrange rows" : "Home Studio", "pf_edit", "", "hdemo", NULL, 0, 0, 2 }, /* (the tab itself opens it, on Home; its page, the studio playing) */
     { "General", "Player Studio", "ps_picture", "", "pdemo", NULL, 0, 0, 1 }, /* (the tab itself opens it; its page, the studio playing) */
     { "General", "Audio and subtitles", "set_aud", "Audio and subtitle languages, DTS, interface sounds", NULL, audS, 7, 0 }, /* (how subtitles look: Player Studio; the counts: play_layout) */
+    { "General", "Content guard", "set_guard", "Blur or hide guarded titles, by your own rules", NULL, guardS, 2, 0 }, /* (the rules come and go with the mode: guard_layout; never Continue Watching, the library or live channels) */
     { "General", "Appearance", "set_look", "Accent colour, screensaver, clock, trailers", "look", lookS, 6, 0 }, /* (only where Home cannot be customised whole: Home Studio holds all of it) */
     { "Account and system", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Profiles", "wn_people", "", NULL, profS, prof_opts(), 0 },
@@ -340,7 +372,14 @@ static void build(void) {
   play_layout(); S.dirty = 1;
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
-static const char *cur_val(const Setting *o) { if (!strcmp(o->k, "__profAsk")) return profiles_ask_at_start() ? "true" : "false"; return store_get(o->k, o->d); }
+static const char *cur_val(const Setting *o) {
+  if (!strcmp(o->k, "__profAsk")) return profiles_ask_at_start() ? "true" : "false";
+  if (!strncmp(o->k, "__gcat", 6) || !strncmp(o->k, "__gth", 5) || !strncmp(o->k, "__ggen", 6)) { /* the guard's toggles: one bit of a kept comma list, the level's defaults where the list was never written */
+    GuardConf g; guard_conf(&g); int gth = !strncmp(o->k, "__gth", 5), ggen = !strncmp(o->k, "__ggen", 6);
+    int bits = ggen ? guard_genres_bits(g.genres) : gth ? g.themes : g.cats;
+    return (bits >> atoi(o->k + (gth ? 5 : 6))) & 1 ? "true" : "false"; }
+  return store_get(o->k, o->d);
+}
 static int is_switch(const Setting *o) { return !o->action && !o->info && o->nopts == 2 && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false"); }
 static int font_wt(const Setting *o, const char *v, int w) { if (!strcmp(o->k, "subsFont")) return text_sub_weight(w, atoi(v), 0); if (!strcmp(o->k, "subsFontAr")) return text_sub_weight(w, 0, atoi(v)); return w; } /* a font's own name drawn in it */
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
@@ -396,6 +435,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(k, "bgTrailer") || !strcmp(k, "seekPreviews") || !strcmp(k, "uiSound")) play_layout();
   if (!strcmp(k, "playFromHome")) board_invalidate();
   if (!strcmp(k, "accent")) accent_apply();
+  if (!strncmp(k, "guard", 5)) { if (!strcmp(k, "guardMode")) guard_layout(); board_invalidate(); } /* (the phone's remote sets the guard too) */
   return 1;
 }
 static void ab_tick(void) {
@@ -411,6 +451,14 @@ static void ab_tick(void) {
 }
 static void set_val(Setting *o, const char *v, int dir) {
   if (!strcmp(o->k, "__profAsk")) { int on = !strcmp(v, "true"); if (on != profiles_ask_at_start()) { profiles_set_ask_at_start(on); sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, 0.45f); } return; } /* (kept in the account's list of profiles, not a setting) */
+  if (!strncmp(o->k, "__gcat", 6) || !strncmp(o->k, "__gth", 5) || !strncmp(o->k, "__ggen", 6)) { /* a guard toggle: rewrite the kept list whole (the level's defaults become explicit the first time a part of them is chosen against) */
+    int gth = !strncmp(o->k, "__gth", 5), ggen = !strncmp(o->k, "__ggen", 6), i = atoi(o->k + (gth ? 5 : 6)), on = !strcmp(v, "true");
+    GuardConf g; guard_conf(&g); int bits = ggen ? guard_genres_bits(g.genres) : gth ? g.themes : g.cats;
+    bits = on ? bits | (1 << i) : bits & ~(1 << i); /* (a switch's two stops: this only comes when the value moved) */
+    char csv[64]; if (ggen) guard_genres_list(bits, csv, sizeof csv); else guard_list_str(bits, csv, sizeof csv);
+    sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, 0.45f);
+    store_set(ggen ? "guardGenres" : gth ? "guardThemes" : "guardCat", csv);
+    board_invalidate(); S.dirty = 1; return; }
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) { sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, is_switch(o) ? 0.45f : 0.3f); } /* a switch or a choice: its own tone, and the glows feel it */
   if (!strcmp(o->k, "autoBest") && !strcmp(v, "true") && !best_on()) { if (!best_speed_busy()) { best_caps_probe(NULL, NULL); best_speed_run(on_speed, NULL); } return; }
   if (!strcmp(o->k, "uiLang")) { if (strcmp(v, store_get("uiLang", "auto"))) { store_set("uiLang", v); i18n_init(plat_asset_dir(), v); text_set_rtl(i18n_rtl()); text_gc(); board_invalidate();
@@ -424,6 +472,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (!strcmp(o->k, "bingeWatch")) store_set("enableNextVideo", v);
   if (!strcmp(o->k, "p2pTcpOnly")) p2p_connections_changed();
   if (!strcmp(o->k, "accent")) accent_apply();
+  if (!strncmp(o->k, "guard", 5)) { if (!strcmp(o->k, "guardMode")) guard_layout(); board_invalidate(); } /* the guard's own keys: its rows come and go with the mode, and the boards weigh their cards again */
   /* only the row changes: a value slides in from the side pressed */
   if (S.idx < MAXROWS && !is_switch(o)) { RowA *r = &S.ra[S.idx]; r->vAt = app_now(); r->vDir = dir; }
 }

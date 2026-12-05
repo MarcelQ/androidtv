@@ -45,7 +45,8 @@ static const char *const PERSON[] = { "seekStep", "bingeWatch", "enableNextVideo
   "subsBright", "subsPosPct", "subsPosition", "subsAssStyle", "wordShield", "defaultAudioTrack", "enableDefaultAudioTrack", "uiSound", "accent", "clockFormat", "spoilers",
   "ssDelay", "uiLang", "libSort", "homeLayout", "homeScale", "homeStyle", "traktScrobble", "traktMarks", "traktCw", "traktRows",
   "lib", "streams", "notifs", "cwHide", "upHide", "twHide", "twPbDrop", "livePins", "liveRecent", "showPrefs", "wlDay", "prevReadySeen",
-  "tasteMarks", "tasteStarts", "tasteQuiet", "tasteLast", "tasteRest", "tasteFall", "tasteCalls", "tasteListed", "tasteMoods", "tasteOffered", NULL }; /* (Taste: core/taste.h) */
+  "tasteMarks", "tasteStarts", "tasteQuiet", "tasteLast", "tasteRest", "tasteFall", "tasteCalls", "tasteListed", "tasteMoods", "tasteOffered",
+  "guardMode", "guardLevel", "guardCat", "guardThemes", "guardGenres", "guardText", "guardWhy", NULL }; /* (Taste: core/taste.h. The content guard's lists keep their parts comma-separated; the words built in when absent: core/guard.h) */
 const char *store_person_key_at(int i) { return i >= 0 && i < (int)(sizeof PERSON / sizeof *PERSON) ? PERSON[i] : NULL; }
 int store_is_person_key(const char *k) { if (!k) return 0; if (!strncmp(k, "aspect_", 7) || !strncmp(k, "adOn_", 5)) return 1; /* (a film's picture size; an addon on or off: a person's, each key its own) */ for (int i = 0; PERSON[i]; i++) if (!strcmp(PERSON[i], k)) return 1; return 0; }
 int store_is_person_pref(const char *k) { if (!store_is_person_key(k) || !strncmp(k, "aspect_", 7) || !strncmp(k, "adOn_", 5)) return 0; for (int i = 0; PERSON[i]; i++) { if (!strcmp(PERSON[i], "lib")) return 0; if (!strcmp(PERSON[i], k)) return 1; } return 0; }
