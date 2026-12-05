@@ -29,6 +29,7 @@
 #include <time.h>
 #include "core/hit.h"
 #include "core/taste.h"
+#include "core/guard.h"
 #include "screens/tasteoffer.h"
 #include "screens/player.h"
 #include "screens/lib.h"
@@ -60,7 +61,7 @@ typedef struct { char title[96]; ItemList items; int col, wide, lcat, label, hid
   Item *gone; short goneIdx[8]; int ngone, opening; double goneAt, openAt; float goneOff; /* cards just taken out: fading and shrinking where they stood (the row's scroll then) as the rest glide into their places; opening: a row just come, growing in */
   CardPrep *cp; unsigned char *cpSt; int ncp; unsigned cpGen, cpLg; int pf[3][2]; unsigned char pfWait[3];
   /* a catalog that pages: where its next page starts (the items its addon sent so far), one page asked at a time */
-  CatalogDef def; int hasDef, skipAt, skipAlt, more, paging; double pageAt; int retries; double retryAt;
+  CatalogDef def; int hasDef, skipAt, skipAlt, more, paging; double pageAt; int retries; double retryAt; int guardN; /* guardN: this row's cards the content guard took out of it (Hide) */
   unsigned char shape, answered, cpLand, home, ukSet, dim; Tween uk, fc; } Row; /* (dim: hidden by the person, made and shown dimmed only while Arrange rows is open) */ /* shape: a layout's own (SH_*); answered: its catalog has answered; cpLand: its cards prepared with landscape art; home: one of Home's rows (its layout applies); uk: Unfold's opening (0 compact, 1 the stage); fc: the column its unit is at, as drawn (gliding from card to card) */ /* skipAlt: the offset to try instead when the first next page brought nothing new (an addon that pages only by its page size) */
 #define NFEAT 12 /* (For you's picks, or the trending titles when there are none yet) */
 /* what the hero shows: put in while it is invisible, all together */
@@ -244,13 +245,15 @@ static void *tok(Board *b, int row) { return (void *)(uintptr_t)(((uintptr_t)(b 
 /* #116: a catalog row most of whose items the addon gives as landscape (posterShape) is drawn with 16:9 cards */
 static void row_lcat(Row *r) { int ln = 0; for (int i = 0; i < r->items.n; i++) if (r->items.items[i].shape == 1) ln++; r->lcat = r->items.n > 0 && ln * 2 > r->items.n; }
 static int first_visible_row(Board *b, int from, int dir);
+static int guard_weigh(ItemList *l, const char *rowT); /* the content guard's weighing (its pieces sit with Discover's listing, below) */
 static void on_catalog(ItemList *l, int cached, void *ud) {
   (void)cached; uintptr_t t = (uintptr_t)ud; Board *b = &boards[(t >> 31) & 1]; int row = t & 127; unsigned gen = (t >> 7) & 0xffffff;
   if ((b->gen & 0xffffff) != gen || row >= b->n) { itemlist_free(l); return; }
   int got = l->n; if (b->kind == 1) year_keep(l); /* (Discover's decade) */ taste_hide_list(l); /* (Not for me: out of every row) */
+  int gh = guard_weigh(l, b->rows[row].title); /* (the guard's weighing: in Hide its cards are out before the row is filled) */
   { Row *r0 = &b->rows[row]; if (!got && l->total < 0 && r0->hasDef && r0->retries < 3) { static const double W[3] = { 8, 20, 45 }; r0->retryAt = app_now() + W[r0->retries]; r0->retries++; itemlist_free(l); /* no answer (an addon still making the list, busy, a blip): asked again in 8, 20 and 45 s before the row is left out */
       fprintf(stderr, "[home] %s: no answer, asked again in %.0f s\n", r0->title, W[r0->retries - 1]); return; } }
-  Row *r = &b->rows[row]; row_clear(r); r->items = *l; free(l); r->locAt = 0; r->answered = 1;
+  Row *r = &b->rows[row]; row_clear(r); r->items = *l; free(l); r->locAt = 0; r->answered = 1; r->guardN = gh;
   row_lcat(r);
   r->skipAt = got; r->skipAlt = r->items.total > got ? r->items.total : 0; r->more = r->hasDef && r->def.skip && r->items.n > 0; r->paging = 0; /* the next page from where the row stopped (16 kept of 100: asked from 100, titles 17-100 never showed), from the page's end if the addon only pages by its size */
   r->hidden = r->items.n == 0; if (r->col >= r->items.n) r->col = r->items.n ? r->items.n - 1 : 0;
@@ -321,8 +324,105 @@ static void disc_grid(Board *b) {
     if (i < old && on[i]) { tween_set(&r->a, oa[i]); if (r->items.n > on[i]) { r->moveAt = app_now(); r->moveOff = 0; for (int c = 0; c < 48; c++) r->oldIdx[c] = (short)(c < on[i] ? c : -1); } } /* a line that was there stays as it was; posters added to it fade in */
     else tween_set(&r->a, 0); } /* a new line fades in as it comes into view, never a pop */
 }
+/* ---- the content guard (core/guard.h): Home's rows, Discover's listing and its shelf, and the spotlight's own picks
+   (search's results: screens/search.c). The library's rows never come this way — Continue Watching, Upcoming and Live
+   TV are made by board_special_row, without these answers — and an episode's card is never weighed (guard_tt turns it
+   away). Hide mode takes a guarded card out of a list before its row is filled, as the taste rows' "Not for me" ones
+   are: what the addon sent (the callers' "got") and the list's total stay as they were, so its next page is still
+   asked from the right place. Blur leaves the cards where they are, for the drawer to shade and for OK to open.
+   A title's parental guide comes later than its card: guides are asked for the cards in view, and one that lands
+   weighs that title again where it stands ---- */
+static GuardConf GCF; static double gcfAt;
+static int gHidD; static double gNoteAt; /* Discover's listing: how many Hide mode has taken out since it was made */
+static void guard_conf_now(void) { gcfAt = app_now(); guard_conf(&GCF); }
+/* the IMDb id a guide can exist for ("imdb:tt0111167"); an episode's ("tt..:s:e") is turned away: its guide is the
+   show's, and the library's episode cards are never guarded */
+static int guard_tt(const Item *it, char *out, size_t cap) {
+  const char *p = strstr(it->id, "tt"); if (!p || p[2] < '0' || p[2] > '9') return 0;
+  size_t n = 2; while (n < 12 && p[n] >= '0' && p[n] <= '9') n++;
+  if (n < 8 || p[n] == ':' || n >= cap) return 0;
+  memcpy(out, p, n); out[n] = 0; return 1; }
+#define GPG_N 96 /* the guides asked for here, by the card's id: asked once, kept for when the cards are weighed again */
+typedef struct { char id[SB_ID]; unsigned gen; int asked, have; ParGuide g; } Gpg;
+static Gpg GPG[GPG_N]; static int GPGpos; static unsigned GPGcookie;
+static Gpg *gpg_find(const char *id) { for (int i = 0; i < GPG_N; i++) if (GPG[i].asked && GPG[i].id[0] && !strcmp(GPG[i].id, id)) return &GPG[i]; return NULL; }
+/* the guide when this board already has it: the cards arrive weighed with it, not only after */
+static const ParGuide *guard_pg_of(const Item *it) { const Gpg *e = gpg_find(it->id); return e && e->have ? &e->g : NULL; }
+/* the rows the guard weighs: the catalogs' and the taste row's, never the library's own — Continue Watching,
+   Upcoming episodes and Live TV (board_special_row's, kept as the person left them) — nor the strip, nor a row going */
+static int guard_row(const Row *r) {
+  if (r->filt || r->closing || r->shelved || r->round) return 0;
+  return strcmp(r->title, "Continue Watching") && strcmp(r->title, "Upcoming episodes") && strcmp(r->title, "Live TV"); }
+static void guard_pg_gone(const char *id, const ParGuide *g);
+static void guard_pg_cb(const ParGuide *g, void *ud) { /* the main thread, as every answer here */
+  uintptr_t u = (uintptr_t)ud; int slot = (int)(u & 0xffu) - 1; unsigned c = (unsigned)(u >> 8);
+  if (slot < 0 || slot >= GPG_N || !GPG[slot].asked || (GPG[slot].gen & 0xffffffu) != c) return; /* its place was taken meanwhile */
+  GPG[slot].have = 1; memset(&GPG[slot].g, 0, sizeof GPG[slot].g); if (g) GPG[slot].g = *g;
+  guard_pg_gone(GPG[slot].id, &GPG[slot].g); }
+/* a guide came for a title shown: weighed again with it, and in Hide mode its card goes wherever it stands. The rows'
+   next page is still asked from where the addon stopped, so nothing about their paging moves */
+static void guard_pg_gone(const char *id, const ParGuide *g) {
+  if (GCF.mode != 2) return; /* Blur: the drawer weighs the card as it draws it; there is nothing to take away */
+  for (int k = 0; k < 2; k++) { Board *b = &boards[k];
+    for (int i = 0; i < b->n; i++) { Row *r = &b->rows[i]; if (r->grid || !guard_row(r)) continue; /* Discover's lines are copies of its listing, made again below; the library's rows are never weighed */
+      int keep = 0, saw = 0;
+      for (int c = 0; c < r->items.n; c++) { Item *it = &r->items.items[c];
+        if (strcmp(it->id, id)) { if (keep != c) r->items.items[keep] = *it; keep++; continue; }
+        saw = 1; int why = GUARD_W_NONE;
+        if (guard_check(it, g, &GCF, &why)) { r->guardN++;
+          fprintf(stderr, "[guard] %s — %s — its guide came: hidden\n", it->id, why == GUARD_W_NONE ? "the rules" : guard_why_name(why)); continue; }
+        if (keep != c) r->items.items[keep] = *it; keep++; }
+      if (!saw) continue; r->items.n = keep;
+      if (r->col >= r->items.n) r->col = r->items.n ? r->items.n - 1 : 0;
+      if (!r->items.n && !r->hidden) { r->hidden = 1; if (b->rowIdx == i) { int v = first_visible_row(b, i + 1, 1); if (v < 0) v = first_visible_row(b, i - 1, -1); if (v >= 0) b->rowIdx = v; } } } }
+  for (int c = 0; c < DS.all.n; c++) if (!strcmp(DS.all.items[c].id, id)) { /* the listing, and its lines made again about it (its focus kept) */
+    int why = GUARD_W_NONE; if (!guard_check(&DS.all.items[c], g, &GCF, &why)) break;
+    fprintf(stderr, "[guard] %s — %s — its guide came: hidden\n", id, why == GUARD_W_NONE ? "the rules" : guard_why_name(why));
+    for (int k = c; k + 1 < DS.all.n; k++) DS.all.items[k] = DS.all.items[k + 1]; DS.all.n--; gHidD++; disc_grid(&boards[1]); break; } }
+/* every list the boards take in: weigh its cards with the person's rules. In Hide mode the guarded ones come out of
+   the list and are counted; in Blur they stay, and the verdict is remembered for the drawer. Returns how many guard */
+static int guard_weigh(ItemList *l, const char *rowT) {
+  guard_conf_now(); /* the person's rules as they are now (a list arrives now and then; the boards ask their guides from the tick) */
+  if (!l || !GCF.mode) return 0;
+  int tot = l->n, keep = 0, hid = 0;
+  for (int i = 0; i < l->n; i++) { Item *it = &l->items[i]; int why = GUARD_W_NONE;
+    if (guard_check(it, guard_pg_of(it), &GCF, &why)) { hid++;
+      fprintf(stderr, "[guard] %s — %s — %s\n", it->id, why == GUARD_W_NONE ? "the rules" : guard_why_name(why), GCF.mode == 2 ? "hide" : "blur");
+      if (GCF.mode == 2) continue; }
+    if (keep != i) l->items[keep] = *it; keep++; }
+  if (GCF.mode == 2) l->n = keep;
+  if (hid && rowT) fprintf(stderr, "[guard] %s: %d of %d guarded (%s)\n", rowT, hid, tot, GCF.mode == 2 ? "hide" : "blur");
+  return hid; }
+/* Hide mode in Discover keeps a line of how many its listing took out, and where the rule that did it lives: the cards
+   may be gone, the way back to the setting is never. Said again when the count grows, never more than about every 25 s */
+static void guard_note(void) {
+  if (gHidD <= 0 || app_now() - gNoteAt < 25) return; gNoteAt = app_now();
+  char n[12]; snprintf(n, sizeof n, "%d", gHidD);
+  toast(T1("{n} guarded titles hidden — their rules: Settings, General, Content guard", "n", n), 6500, NULL); }
+static void guard_disc(int hid) { if (hid) gHidD += hid; if (GCF.mode == 2) guard_note(); }
+/* the guides are asked for the cards the person can see, a few at a time (a whole catalog at once would be a hundred
+   asks, and the cards that guard by their words or their genre need no guide at all) */
+static void guard_ask_item(const Item *it) {
+  char tt[16]; if (!it->id[0] || !guard_tt(it, tt, sizeof tt)) return;
+  Gpg *e = gpg_find(it->id);
+  if (!e) { int pend = 0; for (int i = 0; i < GPG_N; i++) if (GPG[i].asked && !GPG[i].have) pend++;
+    if (pend >= 3) return; /* a few on their way; the cards nearer the focus asked first */
+    e = &GPG[GPGpos]; GPGpos = (GPGpos + 1) % GPG_N;
+    snprintf(e->id, sizeof e->id, "%s", it->id); e->asked = 0; e->have = 0; memset(&e->g, 0, sizeof e->g);
+    e->gen = ++GPGcookie & 0xffffffu; } /* (the cookie belongs to the place: an answer for whoever held it before is dropped) */
+  if (e->asked) return; e->asked = 1;
+  parental_get(tt, guard_pg_cb, (void *)(uintptr_t)((e->gen << 8) | (unsigned)((int)(e - GPG) + 1))); }
+static void guard_ask_board(Board *b) {
+  if (app_now() - gcfAt > 2) guard_conf_now(); /* the rules may have moved while these boards stood */
+  if (!GCF.mode) return;
+  for (int d = -1; d <= 2; d++) { int i = b->rowIdx + d; if (i < 0 || i >= b->n) continue;
+    Row *r = &b->rows[i]; if (!guard_row(r)) continue;
+    for (int c = r->col - 4; c <= r->col + 8; c++) { if (c < 0 || c >= r->items.n) continue; guard_ask_item(&r->items.items[c]); } }
+  if (b->hero.id[0]) guard_ask_item(&b->hero);
+  for (int i = 0; i < b->nfeat; i++) guard_ask_item(&b->feat[i]); }
 static void on_disc(ItemList *l, int cached, void *ud) {
   (void)cached; int mi; if (!dud_ok(ud, &mi)) { itemlist_free(l); return; } taste_hide_list(l);
+  guard_disc(guard_weigh(l, "Discover")); /* (its listing: the guarded cards are out, and its line tells of them) */
   if (DS.nm == 1) { /* one catalog: its answer is the listing (its fresh answer replaces its kept one), as before */
     itemlist_clear(&DS.all); itemlist_clear(&DS.part[0]); DS.used[0] = 0; DS.all = *l; free(l); DS.has[0] = 1; DS.mSkip[0] = DS.all.total > DS.all.n ? DS.all.total : DS.all.n; DS.mMore[0] = DS.m[0].skip && DS.all.n > 0; DS.more = DS.mMore[0]; DS.paging = 0;
     Board *b = &boards[1]; disc_grid(b); if (cur() == b) hero_soon(b, 0); return; }
@@ -333,14 +433,14 @@ static void on_disc(ItemList *l, int cached, void *ud) {
 static void on_disc_page(ItemList *l, int more, void *ud) {
   int mi; if (!dud_ok(ud, &mi)) { itemlist_free(l); return; } DS.mWait[mi] = 0;
   if (!l) { DS.mMore[mi] = 0; DS.pageAt = app_now() + 10; } /* (a page that failed: that member ends there) */
-  else { ItemList *p = &DS.part[mi]; int got = l->n; taste_hide_list(l); /* (got: as the addon sent it, for its next page) */ Item *g = realloc(p->items, (size_t)(p->n + l->n + 1) * sizeof(Item));
+  else { ItemList *p = &DS.part[mi]; int got = l->n; taste_hide_list(l); /* (got: as the addon sent it, for its next page) */ guard_disc(guard_weigh(l, "Discover")); Item *g = realloc(p->items, (size_t)(p->n + l->n + 1) * sizeof(Item));
     if (g) { p->items = g; memcpy(p->items + p->n, l->items, sizeof(Item) * (size_t)l->n); p->n += l->n; }
     DS.mSkip[mi] += got; if (!got || !more) DS.mMore[mi] = 0; itemlist_free(l); }
   int w = 0; for (int i = 0; i < DS.nm; i++) w |= DS.mWait[i]; if (!w) DS.paging = 0;
   disc_merge();
 }
 static void on_disc_page1(ItemList *l, int more, void *ud) { /* one catalog: its next page at the listing's end, as before */
-  int mi; if (!dud_ok(ud, &mi)) { itemlist_free(l); return; } DS.paging = 0; if (!l) { DS.pageAt = app_now() + 10; return; } int got0 = l->n; taste_hide_list(l);
+  int mi; if (!dud_ok(ud, &mi)) { itemlist_free(l); return; } DS.paging = 0; if (!l) { DS.pageAt = app_now() + 10; return; } int got0 = l->n; taste_hide_list(l); guard_disc(guard_weigh(l, "Discover"));
   int got = got0, add = 0; Item *g = realloc(DS.all.items, (size_t)(DS.all.n + l->n + 1) * sizeof(Item)); /* (got: as the addon sent it, for its next page) */
   if (g) { DS.all.items = g; for (int i = 0; i < l->n; i++) { int dup = 0; for (int k = 0; k < DS.all.n && !dup; k++) dup = !strcmp(DS.all.items[k].id, l->items[i].id); if (!dup && l->items[i].id[0]) { DS.all.items[DS.all.n++] = l->items[i]; add++; } } }
   itemlist_free(l); DS.mSkip[0] += got; if (!got || !add || !more || DS.all.n >= (MAXROWS - 2) * grid_n()) DS.more = 0;
@@ -411,14 +511,15 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
   for (int i = 0; i < b->n; i++) row_clear(&b->rows[i]); b->n = 0; b->gen++;
   if (disc) { Row *f = row_add(b, "", 0, 0); if (f) { f->filt = 1; f->hidden = 0; } } /* Discover: the filter strip under the spotlight's dots */
   static CatalogDef defs[MAXROWS]; int nd = disc ? 0 : sb_home_defs(defs, MAXROWS - 1); /* (Discover: its listing, below) */
-  if (disc) { DS.gen++; itemlist_clear(&DS.all); for (int i = 0; i < DMEM; i++) { itemlist_clear(&DS.part[i]); DS.used[i] = DS.has[i] = DS.mMore[i] = DS.mSkip[i] = DS.mWait[i] = 0; } DS.more = DS.paging = 0; DS.skipAt = 0; DS.pageAt = 0; DS.askAt = 0;
+  if (disc) { DS.gen++; itemlist_clear(&DS.all); for (int i = 0; i < DMEM; i++) { itemlist_clear(&DS.part[i]); DS.used[i] = DS.has[i] = DS.mMore[i] = DS.mSkip[i] = DS.mWait[i] = 0; } DS.more = DS.paging = 0; DS.skipAt = 0; DS.pageAt = 0; DS.askAt = 0; gHidD = 0; gNoteAt = 0; /* (the listing made again: its count of hidden ones, and the line about them, start over) */
     if (disc_catalog()) { DS.askAt = app_now(); for (int i = 0; i < DS.nm; i++) sb_catalog_url(DS.m[i].url, DS.m[i].type, 100, on_disc, DUD(i)); fprintf(stderr, "[disc] %s %s (%d catalog%s)%s%s\n", FL.type, DS.m[0].title, DS.nm, DS.nm == 1 ? "" : "s", FL.genre[0] ? " · " : "", FL.genre); } } /* (one row kept for Continue Watching, or the strip) */
   /* Home: its rows in the person's order (core of Edit Home), a hidden one never made */
   static HomeSlot slots[MAXROWS + 3]; int ns = disc ? 0 : board_home_slots(slots, MAXROWS + 3);
   int all = editAll; /* (every row, the hidden ones too) */
   for (int si = 0; si < ns; si++) { if (slots[si].hidden && !all) continue;
     if (slots[si].kind == 4) { int n0 = b->n; ItemList fy; memset(&fy, 0, sizeof fy); /* For you (core/taste.h): the picks for the moment, as a row */
-      if (taste_row(&fy, 20) > 0) { Row *r = row_add(b, "For you", 0, 0); if (r) { r->items = fy; r->hidden = 0; } else itemlist_clear(&fy); } else { itemlist_clear(&fy); if (all) { Row *e = row_add(b, "For you", 0, 0); if (e) e->hidden = 0; } }
+      int tn = taste_row(&fy, 20); if (tn > 0) guard_weigh(&fy, "For you"); /* (Home's own picks keep the same rule: in Hide the guarded ones never reach its row) */
+      if (tn > 0 && fy.n > 0) { Row *r = row_add(b, "For you", 0, 0); if (r) { r->items = fy; r->hidden = 0; } else itemlist_clear(&fy); } else { itemlist_clear(&fy); if (all) { Row *e = row_add(b, "For you", 0, 0); if (e) e->hidden = 0; } }
       if (b->n > n0) { Row *e = &b->rows[b->n - 1]; snprintf(e->key, sizeof e->key, "%s", slots[si].key); e->dim = slots[si].hidden != 0; } continue; }
     if (slots[si].kind < 3) { int n0 = b->n; board_special_row(b, kp, nk, slots[si].kind);
       if (b->n == n0 && all) { Row *e = row_add(b, slots[si].title, slots[si].kind < 2, 0); if (e) { e->round = slots[si].kind == 2; e->hidden = 0; } } /* (editing: an empty one still has its place to move) */
@@ -445,11 +546,17 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
 static void hero_soon(Board *b, int ms);
 static void logos_ahead(Board *b, int force);
 static int feat_keep(const Item *it) { return it->id[0] && (it->background[0] || it->poster[0]); }
+static int feat_gd(const Item *it) { int w = GUARD_W_NONE; return GCF.mode && guard_check(it, guard_pg_of(it), &GCF, &w); }
 static void feat_done(Board *b) {
   if (!b->featGotM || !b->featGotS || b->nfeat) return; /* both lists in, once (a cached list answers again when refreshed) */
-  int mv[4], sr[64], nm = 0, ns = 0;
-  for (int i = 0; i < b->featM.n && nm < 4; i++) if (feat_keep(&b->featM.items[i])) mv[nm++] = i;
-  for (int i = 0; i < b->featS.n && ns < 64; i++) if (feat_keep(&b->featS.items[i])) sr[ns++] = i;
+  guard_conf_now();
+  int mv[4], sr[64], nm = 0, ns = 0; /* (the spotlight's own picks are weighed like every card: a guarded one stands at the back of the list, and its picture and words are kept quiet where it shows) */
+  for (int i = 0; i < b->featM.n && nm < 4; i++) if (feat_keep(&b->featM.items[i]) && !feat_gd(&b->featM.items[i])) mv[nm++] = i;
+  for (int i = 0; i < b->featS.n && ns < 64; i++) if (feat_keep(&b->featS.items[i]) && !feat_gd(&b->featS.items[i])) sr[ns++] = i;
+  if (!nm && !ns && GCF.mode) { /* nothing clear among them: still something must show, and it is shown kept quiet, never with its name across the screen */
+    fprintf(stderr, "[guard] the spotlight: nothing clear among its picks\n");
+    for (int i = 0; i < b->featM.n && nm < 4; i++) if (feat_keep(&b->featM.items[i])) mv[nm++] = i;
+    for (int i = 0; i < b->featS.n && ns < 64; i++) if (feat_keep(&b->featS.items[i])) sr[ns++] = i; }
   int srr[64], k = 0; for (int i = 4; i < ns; i++) srr[k++] = sr[i]; for (int i = 0; i < 4 && i < ns; i++) srr[k++] = sr[i]; /* a little further down the trending list than the row below */
   for (int i = 0; i < 4; i++) { if (i < nm && b->nfeat < NFEAT) b->feat[b->nfeat++] = b->featM.items[mv[i]]; if (i < k && b->nfeat < NFEAT) b->feat[b->nfeat++] = b->featS.items[srr[i]]; }
   itemlist_clear(&b->featM); itemlist_clear(&b->featS);
@@ -524,6 +631,7 @@ static void fy_chips(void) { /* the moments to offer: kept in the order they sta
   if (FY.idx >= FY.n) FY.idx = FY.n ? FY.n - 1 : 0; if (FY.idx < 0) FY.idx = 0; if (!FY.n) FY.focus = 0; }
 static int fy_fill(Board *b) { /* For you's picks into the line; 0: none (nothing touched) */
   if (!SB_TASTE_ROW || b->kind != 1 || FY.trail) return 0; ItemList r; int n = taste_row(&r, NFEAT); if (n <= 0 || !r.items || r.n <= 0) { itemlist_clear(&r); return 0; }
+  guard_weigh(&r, "For you"); /* (the shelf is Discover's: its guarded picks are out in Hide; when nothing clear is left the spotlight shows instead) */
   int any = 0; for (int i = 0; i < r.n; i++) if (r.items[i].id[0]) { any = 1; break; } if (!any) { itemlist_clear(&r); return 0; }
   b->nfeat = fy_put(b, r.items, r.n); itemlist_clear(&r); taste_moment(&FY.M); fy_chips(); FY.ver = taste_version(); FY.on = 1;
   for (int i = 0; i < b->nfeat && i < 5; i++) taste_row_shown(&b->feat[i], i);
@@ -1214,6 +1322,7 @@ static void on_page(ItemList *l, int more, void *ud) {
   Row *r = &b->rows[row]; if (!r->paging) { itemlist_free(l); return; } r->paging = 0; /* the row was filled again meanwhile */
   if (!l) { r->pageAt = app_now() + 10; return; }
   int got = l->n; if (b->kind == 1) year_keep(l); taste_hide_list(l);
+  r->guardN += guard_weigh(l, r->title); /* (its next pages weighed the same way; got stays what the addon sent) */
   int add = 0; Item *grow = realloc(r->items.items, (size_t)(r->items.n + l->n + 1) * sizeof(Item));
   if (grow) { r->items.items = grow;
     for (int i = 0; i < l->n; i++) { int dup = 0; for (int k = 0; k < r->items.n && !dup; k++) dup = !strcmp(r->items.items[k].id, l->items[i].id); if (!dup && l->items[i].id[0]) r->items.items[r->items.n++] = l->items[i], add++; } }
@@ -1281,6 +1390,7 @@ static void board_tick(float dt) {
   { static int offered; if (!offered && getenv("SB_TASTE_OFFER") && app_now() > 14 && SCR == SCR_HOME) { offered = 1; ItemList r; if (taste_row(&r, 1) > 0) tasteoffer_show(&r.items[0]); itemlist_clear(&r); } } /* (development: the end-of-film marks, for a picture) */
   for (int k = 0; k < 2; k++) { Board *bb = &boards[k]; double now = app_now(); for (int i = 0; i < bb->n; i++) { Row *r = &bb->rows[i]; if (r->retryAt > 0 && now >= r->retryAt && r->hasDef) { r->retryAt = 0; sb_catalog(&r->def, on_catalog, tok(bb, i)); } } } /* (rows that had no answer: asked again) */
   Board *b = cur(); if (!b) return; tween_tick(&FL.a, dt); if (FL.open && !filtOn(b)) filt_close(); if (b->kind == 1) filt_live(b);
+  guard_ask_board(b); /* (the guard: guides asked for the cards in view; one that arrives weighs its title again, and in Hide takes its card away) */
   timer_tick(&b->fade, dt); nudge_tick(&b->nudge, dt);
   if (b->kind == 1) { int sp = spotOn(b), hs = b->heroSet && b->heroSpot;
     /* the rows lower and dim with the spotlight's face (it changes while the hero is invisible); its dots come with it */
@@ -2124,6 +2234,15 @@ void tabs_warm_tick(void) {
   if (done || now - tabAt > 10) { static const char *const nm[3] = { "Discover", "Home", "Library" }; fprintf(stderr, "[warm] %s %s in %.1f s\n", nm[step], done ? "ready" : "gave up", now - tabAt); step++; tabAt = 0; }
 }
 void board_invalidate(void) { boards[0].built = 0; }
+/* the guard's rules moved (its page in Settings, or the phone's remote): the boards are made from their catalogs
+   again — the items a row kept from under the old rules are left behind, and every list is weighed as it arrives */
+void board_guard_changed(void) {
+  guard_conf_now(); gHidD = 0; gNoteAt = 0;
+  for (int k = 0; k < 2; k++) { Board *b = &boards[k]; if (!b->built) continue;
+    for (int i = 0; i < b->n; i++) row_clear(&b->rows[i]); b->n = 0; b->built = 0; b->rowIdx = 0; }
+  boards[1].nfeat = 0; /* (its spotlight's picks and its shelf are made again under the new verdicts) */
+  fprintf(stderr, "[guard] its rules changed: Home and Discover made again\n");
+  Board *c = cur(); if (c) board_enter_k(c); } /* (one of them is on screen: its rows filled again now, not when it is next shown) */
 /* Home's rows of one source asked again where they are (their items stay until the answer replaces them): Trakt's
    watchlist changed elsewhere. A Home not made yet asks them anyway when it is */
 void board_reask_url_prefix(const char *pfx) { Board *b = &boards[0]; if (!b->built) return; size_t n = strlen(pfx);

@@ -435,7 +435,7 @@ int settings_apply_pref(const char *k, const char *v) {
   if (!strcmp(k, "bgTrailer") || !strcmp(k, "seekPreviews") || !strcmp(k, "uiSound")) play_layout();
   if (!strcmp(k, "playFromHome")) board_invalidate();
   if (!strcmp(k, "accent")) accent_apply();
-  if (!strncmp(k, "guard", 5)) { if (!strcmp(k, "guardMode")) guard_layout(); board_invalidate(); } /* (the phone's remote sets the guard too) */
+  if (!strncmp(k, "guard", 5)) { if (!strcmp(k, "guardMode")) guard_layout(); extern void board_guard_changed(void); board_guard_changed(); } /* (the phone's remote sets the guard too) */
   return 1;
 }
 static void ab_tick(void) {
@@ -458,7 +458,8 @@ static void set_val(Setting *o, const char *v, int dir) {
     char csv[64]; if (ggen) guard_genres_list(bits, csv, sizeof csv); else guard_list_str(bits, csv, sizeof csv);
     sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, 0.45f);
     store_set(ggen ? "guardGenres" : gth ? "guardThemes" : "guardCat", csv);
-    board_invalidate(); S.dirty = 1; return; }
+    { extern void board_guard_changed(void); board_guard_changed(); } /* (Home and Discover weighed again by the new lists) */
+    S.dirty = 1; return; }
   if (strcmp(store_get(o->k, o->d ? o->d : ""), v)) { sound_play(SND_TOGGLE); orbs_pulse(ORB_DONE, is_switch(o) ? 0.45f : 0.3f); } /* a switch or a choice: its own tone, and the glows feel it */
   if (!strcmp(o->k, "autoBest") && !strcmp(v, "true") && !best_on()) { if (!best_speed_busy()) { best_caps_probe(NULL, NULL); best_speed_run(on_speed, NULL); } return; }
   if (!strcmp(o->k, "uiLang")) { if (strcmp(v, store_get("uiLang", "auto"))) { store_set("uiLang", v); i18n_init(plat_asset_dir(), v); text_set_rtl(i18n_rtl()); text_gc(); board_invalidate();
@@ -472,7 +473,7 @@ static void set_val(Setting *o, const char *v, int dir) {
   if (!strcmp(o->k, "bingeWatch")) store_set("enableNextVideo", v);
   if (!strcmp(o->k, "p2pTcpOnly")) p2p_connections_changed();
   if (!strcmp(o->k, "accent")) accent_apply();
-  if (!strncmp(o->k, "guard", 5)) { if (!strcmp(o->k, "guardMode")) guard_layout(); board_invalidate(); } /* the guard's own keys: its rows come and go with the mode, and the boards weigh their cards again */
+  if (!strncmp(o->k, "guard", 5)) { if (!strcmp(o->k, "guardMode")) guard_layout(); extern void board_guard_changed(void); board_guard_changed(); } /* the guard's own keys: its rows come and go with the mode, and the boards weigh their cards again */
   /* only the row changes: a value slides in from the side pressed */
   if (S.idx < MAXROWS && !is_switch(o)) { RowA *r = &S.ra[S.idx]; r->vAt = app_now(); r->vDir = dir; }
 }
