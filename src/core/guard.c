@@ -395,8 +395,10 @@ int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int ou
 /* ---- the verdict, kept per title (the boards re-draw a row every frame; a card seen before its
    guide comes is weighed again when it does) ---- */
 #define GC_N 512
-typedef struct { char id[SB_ID]; int guarded, why, haspg, age; } Gc;   /* age: the certification the verdict was weighed with, so a certificate that arrives later is not hidden behind an old answer */
+#define GC_WHY 5                                            /* a title's guard rarely rests on more than this many sources */
+typedef struct { char id[SB_ID]; int guarded, why, haspg, age; int whys[GC_WHY]; int nwhy; } Gc;   /* age: the certification the verdict was weighed with, so a certificate that arrives later is not hidden behind an old answer. whys: every source that spoke its part, strongest first, so the reasons can be named in full (guard_reasons) without weighing the title a second time */
 static Gc GC[GC_N]; static int GCn, GCpos;
+static Gc *gc_find(const char *id) { for (int i = 0; i < GCn; i++) if (!strcmp(GC[i].id, id)) return &GC[i]; return NULL; }
 static struct { int mode, level, cats, themes, text, gtext, why, gs, strictmild, certyoung, certfloor; char genres[256]; } cur; static int have;
 /* the IMDb id inside a card's id ("imdb:tt0903747", an episode "tt0903747:3:5"): the show's own, what a report exists for */
 static int guard_tt(const char *id, char *out, size_t cap) {
@@ -489,7 +491,7 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
       cur.themes != cf->themes || cur.text != cf->text || cur.gtext != cf->gtext || cur.why != cf->why ||
       cur.strictmild != cf->strictmild || cur.certyoung != cf->certyoung || cur.certfloor != cf->certfloor ||
       strcmp(cur.genres, gn))) { memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* a setting or a kept-out title moved: every verdict is made again */
-  Gc *e = NULL; for (int i = 0; i < GCn; i++) if (!strcmp(GC[i].id, it->id)) { e = &GC[i]; break; }
+  Gc *e = gc_find(it->id);
   /* the age its own country wrote on it, as far as it is known: -1 when the rules say not to consult it at all (so a
      verdict weighed without it stands), otherwise the age in memory, 0 when nothing is known of this title yet. Asked
      from memory only: the boards ask for the cards ahead (core/parental.c's certificates_get), and when one arrives the
@@ -503,20 +505,28 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
   cur.strictmild = cf->strictmild; cur.certyoung = cf->certyoung; cur.certfloor = cf->certfloor;
   snprintf(cur.genres, sizeof cur.genres, "%s", gn);
   int sc[PG_CATS], src[PG_CATS], sn[PG_CATS], hi = guard_scores_w(it, pg, &c2, sc, src, sn), cut = guard_cut(cur.level), w = GUARD_W_NONE;
-  int over = 0;
+  int over = 0, wl[GC_WHY], ws[GC_WHY], wn = 0;      /* every source that got it over the line, and the score it came in at */
   /* the first category over the line names itself; a pack that got it there says its own name. P5 asks one more question
      of a strict look: if what put it over the line is a single mild claim and nothing else was sure of that category, the
      picture stays. "One set of voters called this mild" is the shakiest statement the guide makes, and the strict pass is
      where it shows — measured in tests/guard/corpus.c, printed there as the look is changed. */
   for (int c = 0; c < PG_CATS && hi >= cut; c++)
     if ((cur.cats & (1 << c)) && sc[c] >= cut &&
-        (cf->strictmild || sc[c] > 1 || sn[c] >= 2 || src[c] >= PG_CATS)) { over = 1; w = src[c]; break; }
+        (cf->strictmild || sc[c] > 1 || sn[c] >= 2 || src[c] >= PG_CATS)) {
+      over = 1;
+      if (w == GUARD_W_NONE) w = src[c];                     /* what named the tag before still names it: nothing here moves a verdict */
+      int s = src[c], dup = 0;
+      for (int i = 0; i < wn; i++) if (wl[i] == s) { dup = 1; break; }   /* one source spoke for two categories: it is named once */
+      if (!dup && wn < GC_WHY) { int i = wn++;              /* the reason that said the most leads the list */
+        while (i > 0 && ws[i - 1] < sc[c]) { wl[i] = wl[i - 1]; ws[i] = ws[i - 1]; i--; }
+        wl[i] = s; ws[i] = sc[c]; } }
       /* the exception that the corpus says belongs here: a word pack that found something explicit in the title's own
          name or blurb keeps carrying at a strict look, because over the 107 labelled titles every card a strict look
          guarded on the card's words alone is one the labels want guarded (9 of them, none wrongly), while every strictness
          mistake the report drives alone (36 of the 37) rests on the crowd calling a category mild. It is the report's mild
          that is the unreliable statement, not the blurb's words. */
-  if (!over && c2.certfloor && c2.certAge >= c2.certfloor && (!pg || !pg->n)) over = 1, w = GUARD_W_CERT;
+  if (!over && c2.certfloor && c2.certAge >= c2.certfloor && (!pg || !pg->n)) { over = 1, w = GUARD_W_CERT;
+    if (wn < GC_WHY) { wl[wn] = GUARD_W_CERT; ws[wn] = cut; wn++; } }
       /* nothing is known about this title except the age its own country wrote on it, and the person asked for unknown
          titles to be judged by that: the only source left is the one IMDb's boards wrote, and it says no category — which
          is why it acts on its own only here, where there is nothing to corroborate, and never over a title the report has
@@ -524,8 +534,21 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
          titles the labels want shown). */
   if (!e) { e = &GC[GCpos]; GCpos = (GCpos + 1) % GC_N; if (GCn < GC_N) GCn++; snprintf(e->id, sizeof e->id, "%s", it->id); }
   e->guarded = over, e->why = over && cur.why ? w : GUARD_W_NONE, e->haspg = pg != NULL, e->age = cage;
+  e->nwhy = over && cur.why ? wn : 0;                       /* the reasons off (guardWhy) means none named anywhere, not one fewer */
+  for (int i = 0; i < e->nwhy; i++) e->whys[i] = wl[i];
   if (why) *why = e->why;
   return e->guarded;
+}
+
+int guard_reasons(const Item *it, const ParGuide *pg, const GuardConf *cf, int *out, int cap) {
+  if (!it || !it->id[0] || !cf || !cf->mode || !out || cap <= 0) return 0;
+  if (guard_reveal_at(it->id)) return 0;                    /* the person asked to see this one: its picture is back, so there is nothing left to explain */
+  int w = GUARD_W_NONE;
+  if (!guard_check(it, pg, cf, &w)) return 0;               /* the verdict, and with it everything that carried it */
+  Gc *e = gc_find(it->id); if (!e || !e->nwhy) return 0;
+  int n = e->nwhy < cap ? e->nwhy : cap;
+  for (int i = 0; i < n; i++) out[i] = e->whys[i];
+  return e->nwhy;
 }
 
 /* ---- shown clear on request (OK on a guarded card): by id, for the running app. Its blur fades off over 0.55 s,

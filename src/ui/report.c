@@ -63,29 +63,44 @@ static float report_tags(const Item *it, float x, float y, int px, uint32_t col,
     pen += 3 * dsp + (i + 1 < n ? sep : 0); }
   return tot; }
 
-/* the guard's own words for this title: "Guarded · Violence & gore", the reason its picture is out of focus, in the same
-   make as the tag a card wears under its crossed eye (ui/spoil.c). 0 when nothing is kept back, when the person asked to
-   see this one (guard_reveal: its art is back, so there is nothing to explain), and when they turned the reasons off
-   (guardWhy). */
-static int report_reason(const Item *it, char *out, size_t cap) {
-  if (!it || !it->id[0] || cap < 32) return 0;                 /* the buffer must hold "Guarded · " and something after it */
-  GuardConf g; guard_conf(&g);
-  if (!g.mode || !g.why || guard_reveal_at(it->id)) return 0;    /* the same rule the card's tag keeps (ui/spoil.c): no reason when the person asked for no reasons */
-  int why = GUARD_W_NONE; if (!guard_check(it, NULL, &g, &why) || why == GUARD_W_NONE) return 0;
-  const char *nm = guard_why_name(why); if (!nm || !*nm) return 0;
-  snprintf(out, cap, "%s \xc2\xb7 %s", T("Guarded"), T(nm)); return 1; }
+/* the guard's reasons for this title, named in full, strongest first: "Violence, Nudity, Pagan holidays". A category of
+   the crowd's report, a theme pack by its own name (a pack that got a title kept back says what it is called, never the
+   category its words stand in), a genre the person keeps away, the age its own country wrote when that is all there was.
+   The word "Guarded" is not in it: the picture out of focus, and the crossed eye over it on a card, say that already, and
+   a person reading reasons under a softened picture does not need telling which app softened it. maxn: how many to name
+   (0: all of them), the weakest left out first. 0 when the title does not guard, when the person asked to see it (its art
+   is back, so nothing needs explaining), or when they turned the reasons off (guardWhy) — the rules the card's tag keeps
+   too (ui/spoil.c). Nothing new is weighed for it: the names come off the verdict's own sources (core/guard.c). */
+int report_whys(const Item *it, const GuardConf *g, char *out, size_t cap, int maxn) {
+  if (!it || !it->id[0] || !g || !g->mode || !g->why || !out || cap < 16) return 0;
+  out[0] = 0;
+  int cs[8], n = guard_reasons(it, NULL, g, cs, 8); if (n <= 0) return 0;
+  if (maxn > 0 && maxn < n) n = maxn;                       /* the weakest left out first: what said the most is kept */
+  int wrote = 0;
+  for (int i = 0; i < n; i++) {
+    const char *nm = guard_why_name(cs[i]); if (!nm || !*nm) continue;
+    const char *t = T(nm);
+    int dup = 0;                                            /* one source speaking for two categories is named once */
+    for (int j = 0; j < i; j++) { const char *o = guard_why_name(cs[j]); if (o && !strcmp(T(o), t)) { dup = 1; break; } }
+    if (dup) continue;
+    size_t l = strlen(out);
+    if (l + strlen(t) + 3 > cap) break;
+    snprintf(out + l, cap - l, "%s%s", l ? ", " : "", t); wrote++; }
+  return wrote; }
 
 /* The one line a hero's or a face's info band carries under the year and length line: the age as the title's own country
-   wrote it, what its report says it is about, and what the guard decided about its picture. Those places need the reason
-   most and have the least room to say it in: their art is the softened backdrop behind the words (core/app.c's
-   bg_art_soft), with no card to put a mark and a sentence on, so without this line the reason would simply not exist
-   there. The parts come out in that order — age, categories, verdict — and are given up in the other when the line runs
-   out: the categories' names go first, then the age, and the verdict stays, because it is the answer to the question the
-   softened picture just asked. Nothing is asked of the network here: every part reads what the app already kept. */
+   wrote it, what its report says it is about, and every reason the guard had for keeping its picture out of focus. Those
+   places need those reasons most and have the least room to say them in: their art is the softened backdrop behind the
+   words (core/app.c's bg_art_soft), with no card to put a crossed eye and a sentence on, so without this line the reasons
+   would simply not exist there. The parts come out in that order — age, categories, reasons — and are given up in the
+   other when the line runs out: the categories' names go first, then the age, and the guard's own names stay, because they
+   are the answer to the question the softened picture just asked. Nothing is asked of the network here: every part reads
+   what the app already kept. */
 static float report_band_at(const Item *it, float x, float y, int px, uint32_t col, int align, float maxW, int verdict) {
   char ag[40], nm[240]; nm[0] = 0;
   int known = parental_age_label(it ? it->id : NULL, ag, sizeof ag) >= 0 && ag[0];
-  int gs = verdict ? report_reason(it, nm, sizeof nm) : 0;
+  int gs = 0;
+  if (verdict) { GuardConf gg; guard_conf(&gg); gs = report_whys(it, &gg, nm, sizeof nm, 0); }
   float sp = px * 0.9f, rw = gs ? text_width(nm, px, 700, 0.3f) : 0;
   float aw = known ? text_width(ag, px, 700, 0.5f) : 0, tw = 0;
   int nt = 3; for (;;) { tw = report_tags(it, 0, y, px, col, nt, 1, NULL);
@@ -109,7 +124,7 @@ int report_band_need(const Item *it) {
   if (!it || !it->id[0]) return 0;
   const ParGuide *g = parental_known(it->id); if (g && g->n) return 1;
   char ag[40]; if (parental_age_label(it->id, ag, sizeof ag) >= 0 && ag[0]) return 1;
-  char nm[240]; return report_reason(it, nm, sizeof nm); }
+  GuardConf gg; guard_conf(&gg); char nm[240]; return report_whys(it, &gg, nm, sizeof nm, 0); }
 
 float report_band(const Item *it, float x, float y, int px, uint32_t col, int align, float maxW) {
   return report_band_at(it, x, y, px, col, align, maxW, 1); }

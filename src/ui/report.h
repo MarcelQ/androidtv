@@ -6,7 +6,16 @@
 #ifndef SB_REPORT_H
 #define SB_REPORT_H
 #include <stdint.h>
+#include "core/guard.h"
 #include "core/stremio.h"
+
+/* every reason the guard has for keeping this title's picture out of focus, in the guard's own names, strongest first,
+   apart on ", ": "Violence, Nudity, Pagan holidays". No word for the guard in it — the softened picture and the crossed
+   eye say that — because a reason list under a blurred picture does not need announcing. maxn: how many to name (0: all),
+   the weakest left out first, so a caller with a narrow card can ask for two, then one. g: the person's rules as they
+   stand (the boards read them once a breath, not once a card). How many names it wrote; 0 when there is nothing to say
+   for this title: it does not guard, it was asked to be seen, or the reasons were turned off. */
+int report_whys(const Item *it, const GuardConf *g, char *out, size_t cap, int maxn);
 
 /* the age in a small glass pill, in the art's far top corner (the corner the eye reaches after the title's name): the
    watched and saved discs are kept clear of it by `corner`, the width the caller's own marks take in that corner
@@ -22,12 +31,12 @@ float report_chip(const Item *it, float x, float y, float w, float h, float corn
    Returns the width it came out at, 0 when nothing is kept for this title or none of it fits maxW. */
 float report_line(const Item *it, float x, float y, int px, uint32_t col, int align, float maxW);
 
-/* the same line with one more part: what the guard decided about this title's picture, in the guard's own words
-   ("Guarded · Violence & gore"). For the places whose picture is the softened page backdrop rather than a card —
-   Home's hero and Discover's face — where there is no crossed eye to write the reason under, and a reason nobody says
-   is a reason lost. The parts come out age, categories, verdict, and are given up in the other order when the line runs
-   out: the categories' names first, then the age, the verdict last. Nothing is asked of the network to draw it, and no
-   part is drawn when it does not fit; the whole line is left out when even the verdict would not fit.
+/* the same line with one more part: every reason the guard had for this title's picture, in its own names and strongest
+   first ("Violence, Nudity, Pagan holidays"). For the places whose picture is the softened page backdrop rather than a
+   card — Home's hero and Discover's face — where there is no crossed eye to write the reasons under, and reasons nobody
+   says are reasons lost. The parts come out age, categories, reasons, and are given up in the other order when the line
+   runs out: the categories' names first, then the age, the guard's own names last. Nothing is asked of the network to
+   draw it, and no part is drawn when it does not fit; the whole line is left out when even the reasons would not fit.
    report_band_need answers, before the caller lays its words out, whether the line would say anything at all — so the
    line can be reserved rather than dropped onto what stands under it. */
 float report_band(const Item *it, float x, float y, int px, uint32_t col, int align, float maxW);

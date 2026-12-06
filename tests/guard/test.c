@@ -413,6 +413,27 @@ int main(void) {
                                                                                  picture back again, as it did before it was asked for */
     CHECK(guard_quiet(&got) == 1); }
 
+  /* --- every reason, named: the verdict keeps the sources that carried it, strongest first, so the hero's line and a
+         card's caption can say all of them instead of the loudest one (core/guard.c's guard_reasons, ui/report.c) --- */
+  { ParGuide two; memset(&two, 0, sizeof two); two.n = 2;
+    two.cat[0] = PG_VIOLENCE; two.lvl[0] = PG_SEVERE; two.cat[1] = PG_PROFANITY; two.lvl[1] = PG_SEVERE;
+    Item it = mk("Heat Week", "Two crews race their trucks through the city.", "Drama");
+    GuardConf g = cf(1, 0); int w = GUARD_W_NONE;
+    CHECK(guard_check(&it, &two, &g, &w) == 1);
+    int why[8], n = guard_reasons(&it, &two, &g, why, 8);
+    CHECK(n == 2);                                                          /* both categories that got it over the line, not one */
+    CHECK(why[0] == w);                                                     /* and the one the tag names is the strongest of them */
+    int sawV = 0, sawP = 0; for (int i = 0; i < n && i < 8; i++) { if (why[i] == PG_VIOLENCE) sawV = 1; if (why[i] == PG_PROFANITY) sawP = 1; }
+    CHECK(sawV && sawP);
+    Item clear = mk("A Quiet Sunday", "Two neighbours share tea and talk about the garden.", "Drama");
+    CHECK(guard_reasons(&clear, NULL, &g, why, 8) == 0);                    /* a clear title has no reasons to name */
+    g.why = 0;                                                              /* the person asked for no reasons: none are named anywhere */
+    Item it2 = mk("Heat Week II", "Two crews race their trucks through the city.", "Drama");
+    CHECK(guard_check(&it2, &two, &g, NULL) == 1);
+    CHECK(guard_reasons(&it2, &two, &g, why, 8) == 0); g.why = 1;
+    Item it3 = mk("Heat Week III", "Two crews race their trucks through the city.", "Drama");
+    CHECK(guard_check(&it3, &two, &g, NULL) == 1); guard_reveal(it3.id);    /* asked to see this one: its art is back, so nothing needs explaining */
+    CHECK(guard_reasons(&it3, &two, &g, why, 8) == 0); }
   printf("guard: ok\n");
   printf("%d failure(s)\n", fails);
   return fails ? 1 : 0;

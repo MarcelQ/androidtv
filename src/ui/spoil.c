@@ -10,6 +10,7 @@
 #include "core/store.h"
 #include "core/stremio.h"
 #include "core/guard.h"
+#include "ui/report.h"
 #include "core/json.h"
 #include <string.h>
 #include <stdio.h>
@@ -77,9 +78,11 @@ void spoil_reveal_over(const char *vid, const char *src, float x, float y, float
 }
 
 /* the content guard (core/guard.c) drawn in this same language: the very shade a hidden episode's still takes, the same
-   crossed eye, and under it what guarded the title — a category of the guide's, a theme pack by its own name, a blocked
-   genre. Shown clear on OK (kept per title, guard_reveal) the shade fades off and the eye grows a little as it goes,
-   exactly as spoil_reveal_over does for an episode. src: the art the card stands on, r its corners, d the eye's size */
+   crossed eye, and under it everything that had a part in keeping the title back — a category of the guide's, a theme
+   pack by its own name, a blocked genre — the strongest named first (ui/report.c's report_whys names them, and names no
+   word for the guard itself, because the eye and the out-of-focus picture are the guard saying it). Shown clear on OK
+   (kept per title, guard_reveal) the shade fades off and the eye grows a little as it goes, exactly as spoil_reveal_over
+   does for an episode. src: the art the card stands on, r its corners, d the eye's size */
 /* the person's rules, read once a breath rather than once a card (a board draws some forty of them, every frame) */
 static GuardConf gc_frame; static double gcAt; static int gcHave;
 static const GuardConf *guard_rules(void) { double n = app_now(); if (!gcHave || n - gcAt > 0.05) { guard_conf(&gc_frame); gcAt = n; gcHave = 1; } return &gc_frame; }
@@ -91,18 +94,22 @@ int spoil_guard(const Item *it, const char *src, float x, float y, float w, floa
   if (k >= 1) return 0; float e = 1 - (1 - k) * (1 - k) * (1 - k), a = 1 - e; /* the spoilers' own fade-off, 0.55 s */
   if (spoil_blurable(src)) { gfx_opacity_push(a); spoil_picture(src, x, y, w, h, r); gfx_opacity_pop(); }
   gfx_opacity_push(a);
-  /* its own words, kept whole: smaller letters first, and only when that is not enough two lines of them. They stand
-     under the mark, in the room that is the guard's — the whole art, or the art down to where the caller's band begins,
-     for a Cinema card's foot belongs to the title's own logo and name and the guard's mark never stands over a title's
-     name. The mark itself is in the middle of that room and does not move for the words: a sentence that has no room
-     under it is dropped, and the same reason is on the title's page and on the hero's line (ui/report.c) */
-  char tg[190]; tg[0] = 0; int px = 0, lines = 1; float tw = 0, th = 0;
+  /* its reasons, kept whole: all of them that the card has room for, smaller letters first and only then fewer reasons,
+     down to one reason on two lines. They stand under the mark, in the room that is the guard's — the whole art, or the
+     art down to where the caller's band begins, for a Cinema card's foot belongs to the title's own logo and name and the
+     guard's mark never stands over a title's name. The mark itself is in the middle of that room and does not move for
+     the words: words that have no room under it are dropped, and the same reasons are on the title's page and on the
+     hero's line (ui/report.c) */
+  char tg[240]; tg[0] = 0; int px = 0, lines = 1; float tw = 0, th = 0;
   if (g->why && why != GUARD_W_NONE && w > 150) {
-    snprintf(tg, sizeof tg, "%s \xc2\xb7 %s", T("Guarded"), T(guard_why_name(why))); /* (a pack says its own name: "Guarded · Pagan holidays") */
-    px = (int)(w * 0.075f); if (px < 14) px = 14; if (px > 26) px = 26;
-    while (px > 13 && text_width(tg, px, 700, -0.2f) > w - 16) px--;
-    tw = text_width(tg, px, 700, -0.2f); lines = tw > (w - 16) * 1.7f ? 2 : 1;
-    th = lines * text_line_height(px) + (lines > 1 ? px * 0.18f : 0); }
+    for (int mx = 4; mx >= 1; mx--) {                       /* every reason it had, then as many as this card can hold */
+      if (!report_whys(it, g, tg, sizeof tg, mx)) break;    /* nothing to name: no words under the mark */
+      px = (int)(w * 0.075f); if (px < 14) px = 14; if (px > 26) px = 26;
+      while (px > 13 && text_width(tg, px, 700, -0.2f) > w - 16) px--;   /* smaller letters before fewer reasons */
+      tw = text_width(tg, px, 700, -0.2f);
+      if (tw <= (w - 16) * 1.7f || mx == 1) break; }        /* two lines of them is as small as the guard goes */
+    if (tg[0]) { lines = tw > w - 16 ? 2 : 1;
+      th = lines * text_line_height(px) + (lines > 1 ? px * 0.18f : 0); } }
   float top = y, bot = keep > y && keep < y + h ? keep : y + h;           /* the band, when the caller named one */
   float room = bot - top;
   if (room < 24) bot = y + h, room = h;                                   /* (a band that would leave no room at all: keep the card's whole art rather than no mark) */

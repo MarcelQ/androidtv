@@ -118,6 +118,14 @@ const char *guard_why_name(int w);                  /* English label (the drawer
    and phrases over the name and the summary, and a genre the person keeps away from agreeing up to moderate. A thin
    source on its own — one word in a blurb, a kept-away genre — carries no level at all: out[] stays 0 for it */
 int guard_scores(const Item *it, const ParGuide *pg, const GuardConf *cf, int out[PG_CATS]);
+/* every reason this title guards for, strongest first: one GUARD_W_* per source that spoke its part — a category of the
+   report, a theme pack by its own name, the age its own country wrote when that is all there was. A card's tag and a
+   hero's line name the strongest one; this names all of them, so "Guarded · Violence" never hides that its own blurb
+   also said "Pagan holidays". cap: how many fit in out[]; returns how many the title has, which may be more (the ones
+   past cap are the weakest). 0 when the title does not guard, or is kept out of the guard by hand, or was asked to be
+   seen. Nothing new is weighed: this reads the same scores guard_check weighed to reach the verdict, and is answered
+   from the same cache, so a verdict and its list of reasons cannot disagree. */
+int guard_reasons(const Item *it, const ParGuide *pg, const GuardConf *cf, int *out, int cap);
 /* the verdict for a card: 1 guard (blur or hide), and in *why what said so (a GUARD_W_* above,
    GUARD_W_NONE: clear or cf->why off). Kept per title: a card seen without its guide is weighed
    again when the guide comes */
