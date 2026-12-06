@@ -415,7 +415,7 @@ static void draw(void) {
     else if (ra < 1 && !is_lnk(it)) { if (gone) ph_surface(x, y, 236, 354, 16); else ph_picture(0, x, y, 236, 354, 16, WHITE_A(255)); } /* (its turn not come: the waiting surface) */
     if (ra > 0 && tex[i]) { if (ra < 1) gfx_opacity_push(ra); ph_picture(tex[i], x, y, 236, 354, 16, WHITE_A(255)); if (ra < 1) gfx_opacity_pop(); }
     if (ra > 0 && !is_lnk(it) && !is_coll(it)) { spoil_guard(it, srcs[i], x, y, 236, 354, 16, 40, 0); /* (the content guard's shade over the poster it stands on: the very blur, eye and reason a hidden episode's still takes, so the card reads as the app's own) */
-      report_chip(it, x, y, 236, 354, 0); }   /* (and the age the title's own country wrote, out of the shade: a searched-for title is exactly where a parent wants that number) */
+      report_chip(it, x, y, 236, 354, 0); }   /* (and the age the title's own country wrote, in the poster's far top corner, out of the shade: a searched-for title is exactly where a parent wants that number. No discs here: a search grid draws none, so its corner is the chip's whole) */
     if (is_coll(it)) { const char *tg = T("Collection"); float fs = 18, tw = text_width(tg, fs, 700, 0.2f), h = 32, w = 12 + 8 + 8 + tw + 12, px = rtl ? x + 236 - 12 - w : x + 12, py = y + 354 - 12 - h; /* a collection: the app's glass tag on its poster */
       gfx_rrect(px, py, w, h, h / 2, BLACK_A(165)); gfx_ring(px, py, w, h, h / 2, 1.2f, WHITE_A(44)); gfx_circle(px + 12 + 4, py + h / 2, 4, ACC2 | 0xff000000u); text_draw(tg, px + 12 + 8 + 8, py + (h - text_line_height(fs)) / 2, fs, 700, WHITE_A(240), 0.2f, 0, ALIGN_LEFT); }
     if (pass && hp > 0 && !is_coll(it)) hold_trace_draw(x, y, 236, 354, 16, ease_apply(EASE_IN_OUT, hp));

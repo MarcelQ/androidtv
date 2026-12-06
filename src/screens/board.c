@@ -1748,12 +1748,13 @@ static void card_at(const Row *r, const Item *it, const CardPrep *cp, float x, f
     if (!gone && guard_card(r, it)) { char gb[600]; float d = cw * 0.17f; if (d < 26) d = 26; if (d > 74) d = 74; /* (the eye as big as a hidden episode's still carries it) */
       spoil_guard(it, guard_art(r, it, gb, sizeof gb), x, y, cw, ch, CARD_R, d, cine_keep(r, ly, y, ch)); } /* (a guarded card: its art out of focus in its own shape, the same eye, and what guarded it named under it; its name stays whole; OK shows it clear) */
     if (cine_own(r, ly) && sh >= 0 && strcmp(it->id, LIVE_ALL_ID)) { int in = r->items.n && (uintptr_t)it >= (uintptr_t)r->items.items && (uintptr_t)it < (uintptr_t)(r->items.items + r->items.n); cine_words(r, in ? (int)(it - r->items.items) : -1, it, x, y, cw, ch); } /* (a stand-in already says its name) */
-    /* and the age the title's own country wrote on it, in the corner nobody else took. Drawn after the guard's shade on
+    /* and the age the title's own country wrote on it, in the art's far top corner. Drawn after the guard's shade on
        purpose: the guard keeps a picture out of focus and never a word, and this is a word — the one that says why the
-       picture was kept back in the first place. Only where the guard itself weighs (guard_card): the person's own
-       Continue Watching and Library places, Live TV and an episode card are left as they are, and a card too small for
-       the word leaves it to the title's own page (ui/report.c). */
-    if (!gone && guard_card(r, it)) report_chip(it, x, y, cw, ch, cine_keep(r, ly, y, ch)); }
+       picture was kept back in the first place. The watched and saved discs live in that same corner (card_body draws
+       them), so the card says how much of it they take and the chip stands inside them. Only where the guard itself
+       weighs (guard_card): the person's own Continue Watching and Library places, Live TV and an episode card are left
+       as they are, and a card too small for the word leaves it to the title's own page (ui/report.c). */
+    if (!gone && guard_card(r, it)) report_chip(it, x, y, cw, ch, card_marks_w(it)); }
   if (k != 1) gfx_scale_pop(); }
 static int tr_can(const Row *r);
 /* the trailer's card at full growth, from the poster at rest (fx: its left, already mirrored; cy: its top): 16:9, a little

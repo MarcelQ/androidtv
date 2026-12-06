@@ -8,11 +8,12 @@
 #include <stdint.h>
 #include "core/stremio.h"
 
-/* the age in a small glass pill, in the card's corner that is free: the one away from the watched and saved discs, or —
-   when `keep` names the y where the caller's own band begins (0: no band) — just under that band's top edge, above the
-   title's own logo. Drawn after the guard's shade, so the letters are never the thing out of focus. 0 when nothing is
-   known of this title or the card is too small to hold the words; its width else. */
-float report_chip(const Item *it, float x, float y, float w, float h, float keep);
+/* the age in a small glass pill, in the art's far top corner (the corner the eye reaches after the title's name): the
+   watched and saved discs are kept clear of it by `corner`, the width the caller's own marks take in that corner
+   (ui/widgets.c's card_marks_w; 0 when it draws none). Drawn after the guard's shade, so the letters are never the
+   thing out of focus. 0 when nothing is known of this title, or the room left beside the discs is not enough for the
+   word — its own page says it then; its width else. */
+float report_chip(const Item *it, float x, float y, float w, float h, float corner);
 
 /* the age, then what the report says it is about: the categories' own names with three marks for their level, the very
    make of the notice the player shows as the film starts, the strongest category first, the marks standing hollow when

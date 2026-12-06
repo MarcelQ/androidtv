@@ -301,6 +301,12 @@ int card_marks(const Item *it, float bx, float by, int dir) {
     gfx_rrect_v(bx, by, 42, 42, 21, WHITE_A(70), WHITE_A(0)); gfx_ring(bx, by, 42, 42, 21, 1.5f, WHITE_A(70));
     icon_draw("check", bx + 9, by + 9, 24, ACC_FG); gfx_scale_pop(); }
   return watched + inLib; }
+/* how much of a card's corner card_marks would take for this title: 0 when it draws none, 42 for one disc, 92 for two
+   (the second sits 8 over from the first). So what else stands in that corner — the report's age chip (ui/report.c) —
+   can stand beside the discs instead of under them. */
+int card_marks_w(const Item *it) {
+  int n = lib_item_watched(it) + (SCR != SCR_LIB && lib_has(it->id) ? 1 : 0);
+  return n >= 2 ? 92 : n ? 42 : 0; }
 /* the Live now band's last card: All channels, a quiet glass tile with the live mark and its words */
 static void allch_tile(float x, float y, float w, float h) { livewall_card(x, y, w, h, CARD_R, 0); }
 static int card_body(const Item *it, const CardPrep *cp, float x, float y, float w, float h, int wide, int label, int loadArt) {

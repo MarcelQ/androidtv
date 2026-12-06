@@ -12,18 +12,20 @@
 #include <string.h>
 
 /* A card's age: the same glass and fine edge the cards' own marks stand on, the country's own letters for the number,
-   and the corner of the card nobody else has taken (ui/widgets.c's card_marks keeps the far top corner, a channel's LIVE
-   mark is never on a title with an IMDb id, and a Cinema card's logo is under its foot band). Called after the guard's
+   in the art's far top corner — the corner the eye reaches last after the title's name, and the one a Cinema card's
+   logo and a channel's LIVE mark never take (the logo stands in the foot band, and a channel has no IMDb id). What the
+   card already owns in that corner is handed in as `corner`: the width ui/widgets.c's card_marks takes for this title's
+   watched and saved discs, 0 when the caller draws none. The chip steps inside them rather than over them: a disc is a
+   fact about this person and this number a fact about the title, and neither covers the other. Drawn after the guard's
    shade, so the letters are never the thing that is out of focus. */
-float report_chip(const Item *it, float x, float y, float w, float h, float keep) {
+float report_chip(const Item *it, float x, float y, float w, float h, float corner) {
   if (!it || !it->id[0] || w < 130) return 0;                       /* a card too small for these words: its page says them */
   char ag[40]; if (parental_age_label(it->id, ag, sizeof ag) < 0 || !ag[0]) return 0;
   int px = (int)(w * 0.072f); if (px < 15) px = 15; if (px > 24) px = 24;
   float th = 8 + text_line_height(px), cw = text_width(ag, px, 800, 0.6f) + 24;
-  if (cw > w - 20 || th > h * 0.24f) return 0;                      /* no room on this card for it: its age is on its page */
-  float cx = app_rtl() ? x + w - 12 - cw : x + 12;
-  float by = keep > y && keep < y + h ? keep + 8 : y + 12;          /* the caller's band: just under where it starts */
-  if (by + th > y + h - 8) by = y + h - 8 - th;
+  float pad = 12 + (corner > 0 ? corner + 8 : 0);                   /* inside the discs, with a gap between them */
+  if (cw > w - 2 * pad || th > h * 0.24f) return 0;                 /* no room beside them: its age is on its page */
+  float cx = app_rtl() ? x + pad : x + w - pad - cw, by = y + 12;   /* the far corner, at the art's own top */
   gfx_rrect(cx, by, cw, th, th / 2, RGBA(12, 11, 17, 205));
   gfx_ring(cx, by, cw, th, th / 2, 1, WHITE_A(26));
   text_draw(ag, cx + cw / 2, by + 4, px, 800, WHITE_A(245), 0.6f, 0, ALIGN_CENTER);
