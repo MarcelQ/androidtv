@@ -61,7 +61,7 @@ static Tween supK; static int supWant; /* the support row: which code shows (0 t
 #include "core/guard.h"
 
 typedef struct { const char *v, *lb; } Opt;
-typedef struct { char k[160]; char lb[96], ds[200]; const Opt *opts; int nopts; const char *d; int action, info, raw, off, sub, danger; const char *grp; Opt dyn[40]; char dynS[40][64]; } Setting; /* off: greyed, not selectable; danger: an ending (Disconnect), as Log out: under a line, in its red, with its mark. grp: the name of the group this row leads, drawn in the space above it (a page whose rows are of several kinds says so, in the same small letters the categories' groups use) */
+typedef struct { char k[160]; char lb[96], ds[200]; const Opt *opts; int nopts; const char *d; int action, info, raw, off, sub, danger; const char *grp, *grpCap; Opt dyn[40]; char dynS[40][64]; } Setting; /* off: greyed, not selectable; danger: an ending (Disconnect), as Log out: under a line, in its red, with its mark. grp: the name of the group this row leads, drawn in the space above it (a page whose rows are of several kinds says so, in the same small letters the categories' groups use). grpCap: one honest line under that name, saying what the group's knobs actually do (they change a title's score, or only what you see of it); how many lines it came to is measured by the layout and kept with the row. */
 typedef struct { const char *g, *lb, *ic, *ds; const char *prev; Setting *opts; int n; int out, go; } Cat; /* go: the tab is the button (1 the player's customising, 2 Home's), its page a big picture of it playing */
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 static const Opt PWO[] = { { "false", "Off" }, { "50", "50%" }, { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } }; /* (previews before playing: how much of the film first) */
@@ -129,7 +129,8 @@ static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats
 #define PKY (WY + 98)        /* the choices under their heading */
 #define PKH (COLH - 98)
 #define ROWGAP 4.0f
-#define GRP_H 40.0f   /* the space a group's name takes above the row it leads (28 of letters, 12 below them) */
+#define GRP_H 40.0f    /* the space a group's name takes above the row it leads (28 of letters, 12 below them) */
+#define GRP_CAP 26.0f  /* and the room one more line takes under that name, when the group says what its knobs do */
 #define HEADH 46.0f          /* the heading of the panel: 38 px on a 46 px line, 18 under it */
 
 /* the focus highlight: one pill per column that glides between rows (rows of different heights) and fades its colour */
@@ -142,7 +143,7 @@ static struct {
   double enterAt, optsAt, pickAt, keysAt; int optsDir, keysZone;
   /* the layout (measured when something changes, never per frame) */
   int dirty; float catY[NCAT], grpY[NCAT], catsH; int catK[NCAT], grpK[NCAT], gap[NCAT];
-  float optY[MAXROWS], optH[MAXROWS], optTot, prevH; int optN, optN0; RowA ra[MAXROWS]; int raShown;
+  float optY[MAXROWS], optH[MAXROWS], optTot, prevH; int optN, optN0, optG[MAXROWS]; RowA ra[MAXROWS]; int raShown; /* optG: how many lines the group's own caption came to above that row (the layout measured it; the draw needs the same number) */
 } S;
 static void set_s(Setting *s, const char *k, const char *lb, const char *ds, const Opt *o, int n, const char *d) { memset(s, 0, sizeof *s); snprintf(s->k, sizeof s->k, "%s", k); snprintf(s->lb, sizeof s->lb, "%s", lb); snprintf(s->ds, sizeof s->ds, "%s", ds ? ds : ""); s->opts = o; s->nopts = n; s->d = d; }
 static void set_act(Setting *s, const char *k, const char *lb, const char *ds) { set_s(s, k, lb, ds, NULL, 0, ""); s->action = 1; }
@@ -276,15 +277,27 @@ static void play_layout(void) {
     for (int i = 0; i < 9; i++) { if (!sndOn && i == 5) continue; audL[n++] = audS[i]; } set_count(audL, n); }
   guard_layout();
 }
-/* the guard's rows, in the order the person meets them: what it decides with, what it says about a title it keeps back,
-   what it watches for (the guide's categories, the word packs, the blocked genres, each group under its own name), and
-   the titles the person set aside by hand. What the guard does to a card on Home — its mode, whether the age chip stands
-   on the corner, and whether a title the guide says nothing about is judged by its age — is Home Studio's Content guard
-   stop, beside the other decisions about Home; the mode's row stays on this page only where there is no Home Studio to
-   open, so a key is never reachable in one place alone. */
+/* the guard's rows, in the order the person meets them, grouped by the JOB a row does (their question: which of these
+   change how the engine reads a title?). First the one knob that sets how hard to look; then what a title's score is
+   built from — IMDb's five shelves, the rule for titles whose report is empty, the words read over a name and summary,
+   our theme packs, the catalogs' genre tags — each of those groups saying in its own line that it changes the score;
+   then how a decision is shown (which names the reason, and on a face with no Home Studio the mode too: look only, the
+   score does not move); last the person's own titles, kept out by hand and the way to start again.
+   What a card on Home does — blur or take away, the age chip on the corner, the age rule for those guide-silent titles —
+   is Home Studio's Content guard stop, beside the other decisions about Home, carrying the same "look only" line; the
+   mode's row stays on this page only where there is no Home Studio to open, so a key is never reachable in one place. */
 static void guard_layout(void) {
-  int n = 0;
-  if (!home_edit_available() || home_rows_only()) guardS[n++] = guardB[24]; /* no studio on this face: its mode is this page's row */
+  int n = 0, only = !home_edit_available() || home_rows_only(); /* (only: this face has no studio, so its mode lives here) */
+  guardS[n++] = guardB[0];                                              /* how hard to guard: the strictness */
+  guardS[n++] = guardB[4]; guardS[n++] = guardB[5]; guardS[n++] = guardB[6];
+  guardS[n++] = guardB[7]; guardS[n++] = guardB[8]; guardS[n++] = guardB[2]; /* what counts as grown-up: the guide's five shelves, and its silence */
+  guardS[n++] = guardB[9]; guardS[n++] = guardB[10]; guardS[n++] = guardB[11]; guardS[n++] = guardB[12];
+  guardS[n++] = guardB[13]; guardS[n++] = guardB[14]; guardS[n++] = guardB[15]; /* what counts: the theme packs */
+  guardS[n++] = guardB[1];                                              /* and their words read over a name and summary */
+  for (int i = 16; i <= 22; i++) guardS[n++] = guardB[i];              /* the genres kept away */
+  if (only) guardS[n++] = guardB[24];                                   /* how you see it: this face's mode (a studio face shows it there) */
+  guardS[n++] = guardB[3];                                              /* and whether a kept-back card names its reasons */
+  guardS[n++] = guardB[23]; guardS[n++] = guardB[25];                  /* your own titles: what you set aside, and starting again */
   char nm[150]; int k = guard_skip_names(nm, sizeof nm); /* what is kept out by hand, read again with the group */
   if (k > 0) { char c[8]; snprintf(c, sizeof c, "%d", k); snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s  \xc2\xb7  %s", T1("{n} kept", "n", c), nm); }
   else snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s", T("None so far. Hold OK on a title's card and its menu keeps that one out, picture and all"));
@@ -295,8 +308,6 @@ static void guard_layout(void) {
       snprintf(cb, sizeof cb, "%s, %s", T1("{n} shown clear", "n", a), T1("{n} kept out", "n", c)); }
     else snprintf(cb, sizeof cb, "%s", T("Nothing set aside yet"));
     snprintf(guardB[25].ds, sizeof guardB[25].ds, "%s  \xc2\xb7  %s", T("Resets every title you showed clear or kept out; your rules are untouched"), cb); }
-  for (int i = 0; i < 24; i++) guardS[n++] = guardB[i];
-  guardS[n++] = guardB[25];
   set_count(guardS, n);
 }
 static void usb_row(void) {
@@ -345,45 +356,67 @@ static void build(void) {
     set_s(&audS[7], "wordShieldLen", "Block length", "How long the hush holds: the blocked word's or line's own size, plus a breath before and after", SHLEN, 3, "normal"); }
   { static const Opt SHSCO[] = { { "word", "Per word" }, { "line", "Whole line" } };
     set_s(&audS[8], "wordShieldScope", "Block span", "Per word: the hush sits where the rude word sits, the line's moment split by its place. Whole line: the whole subtitle line that holds a rude word goes quiet", SHSCO, 2, "word"); }
-  /* the content guard (core/guard.c). This page is what the guard IS: how hard it looks, what it watches for, and what it
-     says about a title it keeps back. What the person SEES on Home — whether a guarded title's picture is blurred or its
-     card taken away, whether a title the guide says nothing about is judged by its age, and whether the age chip stands on
-     the card — is Home Studio's Content guard stop, next to everything else that decides how Home looks. The two surfaces
-     write the same store keys, and both do it live; on a face with no Home Studio to open, the mode's row stays here
-     (guard_layout), so no key is ever reachable in only one place. guardB's places: 0 strictness, 1 the packs' words,
-     2 titles the guide is silent on, 3 naming the reasons, 4..8 the guide's categories, 9..15 the theme packs,
-     16..22 the blocked genres, 23 the titles kept out by hand, 25 starting again, 24 the mode (shown only where there is
-     no Home Studio to open it in).
+  /* the content guard (core/guard.c), grouped by the JOB a knob does rather than by where its word came from. The person
+     asked, fairly, "which ones of those categories are effecting how the engine is reading the guard's score?" — so every
+     group's name says its job and its one line under the name says whether its knobs change a title's SCORE or only what
+     the person SEES of a title the guard already decided about. Five groups: how hard to guard (the one strictness knob:
+     score); what counts as grown-up, read from IMDb's parents guide (its five categories, and the rule for titles the
+     guide says nothing about at all: score); what counts, read from our own theme word packs and from the catalogs' genre
+     tags (score); how you see it (the reason a card names, and on a face with no Home Studio, the mode: look only); and
+     your own titles (what you kept out, and starting again: your list, your call, always).
+     What a card on Home does — blur or take away, the age chip on the corner, the age rule for those guide-silent titles —
+     is Home Studio's Content guard stop, beside the other decisions about how Home looks, and it carries the same "look
+     only" line. The two surfaces write the same store keys, and both do it live; on a face with no Home Studio to open,
+     the mode's row stays on this page instead (guard_layout), so no key is ever reachable in only one place.
+     guardB's places: 0 strictness, 1 the packs' words read over a name and summary, 2 the guide's silence, 3 naming the
+     reasons, 4..8 the guide's categories, 9..15 the theme packs, 16..22 the blocked genres, 23 the titles kept out by
+     hand, 25 starting again, 24 the mode (shown only where there is no Home Studio to open it in).
      Continue Watching, the library and live channels are never guarded; OK always opens a guarded title (a blurred one it
      first shows clear). */
   {
-    static const char *GH_DECIDE = "How it decides", *GH_SAYS = "What it says", *GH_WATCH = "What it watches for",
-                      *GH_PACKS = "Theme word packs", *GH_GENRES = "Genres kept away", *GH_SET = "Titles you set aside";
-    set_s(&guardB[0], "guardLevel", "Strictness", "Gentle: severe reports and strong words only; Balanced: moderate ones and two hints too; Strict: anything reported, a single hint enough", GLEV, 3, "balanced"); guardB[0].grp = GH_DECIDE;
-    set_s(&guardB[1], "guardText", "Words in titles and summaries", "The packs' words are looked for in a title's name and summary; the packs' lists are English for now", OO, 2, "true"); guardB[1].sub = 1;
-    /* a title the Parents Guide says nothing about at all (14 of the 107 this app was measured on), judged instead by the age
-       its own country wrote on it. Off, and the row says so with the numbers: the floor is the one rule that cannot be
-       argued with those 107 labels, because the labels for exactly those titles were written from the same empty page the
-       floor reads past — tests/guard/corpus/README.md keeps that reasoning, and the counting run prints the cost. The same
-       key stands in Home Studio, where it is one of the choices about what a card does. */
-    set_s(&guardB[2], "guardUnknown", "Titles the guide says nothing about", "A title the guide has no answer for is judged by the age its country wrote for it, the same number its card shows. 15 gentle, 13 balanced, 12 strict. Measured: 5, 8 and 7 more cards kept back, none wanted by the labels", GUNKN, 2, "off"); guardB[2].sub = 1;
-    set_s(&guardB[3], "guardWhy", "Show the reason", "A card kept back names every reason it had: the guide's categories, a theme pack by its own name, a genre kept away — \xe2\x80\x9cViolence & gore, Nudity\xe2\x80\x9d. The softened picture and the crossed eye already say the guard did it", OO, 2, "true"); guardB[3].grp = GH_SAYS;
+    static const char *GH_SCORE = "How hard to guard", *GH_CAP_SCORE = "One knob. This is the one that changes the score: how much a category must have going for it before a card is kept back.";
+    static const char *GH_GROWN = "What counts as grown-up: IMDb's report", *GH_CAP_GROWN = "Their five shelves, and the age rule for titles their report leaves empty. Every row here changes the score.";
+    static const char *GH_WORDS = "What counts: our theme word packs";
+    static const char *GH_CAP_WORDS = "A pack is our own list of words: it reads a title's name and summary and files what it finds onto one named shelf, where the score for that shelf adds it up. These rows change the score.";
+    static const char *GH_GENRES = "Genres kept away";
+    static const char *GH_CAP_GENRES = "A catalog's own tag for a title, agreeing with a shelf up to moderate; it never keeps one back by itself. Changes the score.";
+    static const char *GH_SEE = "How you see it", *GH_CAP_SEE = "Changes only what you see of a title the guard has already decided about. The score does not move.";
+    static const char *GH_OWN = "Your own titles", *GH_CAP_OWN = "Your list, your call: it outranks the engine, and nothing here is guessed from it.";
+    set_s(&guardB[0], "guardLevel", "Strictness", "Gentle: severe reports and strong words only; Balanced: moderate ones and two hints too; Strict: anything reported, a single hint enough. This is the knob that changes the score", GLEV, 3, "balanced");
+    guardB[0].grp = GH_SCORE; guardB[0].grpCap = GH_CAP_SCORE;
+    set_s(&guardB[1], "guardText", "Words in titles and summaries", "The packs' words are looked for in a title's name and summary; the packs' lists are English for now. Changes the score", OO, 2, "true"); guardB[1].sub = 1;
+    /* a title IMDb's parents guide answers with nothing at all — no category, no severity, an empty page (14 of the 107
+       labels this app was measured on, 6.7% of them; tests/guard/corpus/README.md keeps the counting, and the counting run
+       prints the cost). The person chooses what to do with those: leave them clear, as everything the guide says nothing
+       about is today, or judge them by the age their own country wrote on them, the same number their card shows: kept
+       back when that certificate sits above the strictness' line (15 gentle, 13 balanced, 12 strict). The old wording,
+       "Titles the guide says nothing about", read to the person as being about the titles rather than about the guide's
+       silence, so the row now names the case and the choice in its own words. The same key stands in Home Studio, where
+       it is one of the choices about what a card does. */
+    set_s(&guardB[2], "guardUnknown", "When the parents guide says nothing", "Some titles IMDb's guide answers with no information at all: 14 of the 107 on this TV say nothing about anything. This row chooses: leave those clear, or judge them by their own age rating instead — kept back when that certificate sits above the line for your strictness (15 gentle, 13 balanced, 12 strict). Changes the score", GUNKN, 2, "off"); guardB[2].sub = 1;
+    set_s(&guardB[3], "guardWhy", "Show the reason", "A card kept back names every reason it had: the guide's categories, a theme pack by its own name, a genre kept away — \xe2\x80\x9cViolence & gore, Nudity\xe2\x80\x9d. The softened picture and the crossed eye already say the guard did it", OO, 2, "true");
     static const char *GCAT_LB[PG_CATS] = { "Nudity & romance", "Violence", "Strong language", "Drugs & alcohol", "Frightening scenes" };
     for (int i = 0; i < PG_CATS; i++) { Setting *s = &guardB[4 + i]; char k[12]; snprintf(k, sizeof k, "__gcat%d", i);
-      set_s(s, k, GCAT_LB[i], "", OO, 2, "true"); if (!i) s->grp = GH_WATCH; else s->sub = 1; }
+      /* the categories' own hint now says what one of them is, since the person asked what a category and a pack differ in:
+         IMDb sorts a title's content reports onto these five shelves, and the score is kept per shelf */
+      set_s(s, k, GCAT_LB[i], i ? "" : "IMDb sorts what its report says onto these five shelves; a title's score is kept one shelf at a time", OO, 2, "true");
+      if (!i) { s->grp = GH_GROWN; s->grpCap = GH_CAP_GROWN; } else s->sub = 1; }
     for (int i = 0; i < GUARD_THEMES; i++) { Setting *s = &guardB[9 + i]; char k[12]; snprintf(k, sizeof k, "__gth%d", i);
-      set_s(s, k, guard_theme_name(i), i == GT_HOLIDAYS ? "Christmas, Halloween, Easter and the like are treated as frightening themes" : "", OO, 2, "true"); if (!i) s->grp = GH_PACKS; else s->sub = 1; } /* (a pack says its own plain name; T() at the draw) */
+      set_s(s, k, guard_theme_name(i), i == GT_HOLIDAYS ? "Christmas, Halloween, Easter and the like are treated as frightening themes" : "", OO, 2, "true"); if (!i) s->grp = GH_WORDS; else s->sub = 1; } /* (a pack says its own plain name; T() at the draw) */
+    guardB[9].grpCap = GH_CAP_WORDS;
     for (int i = 0; i < GUARD_GENRES; i++) { Setting *s = &guardB[16 + i]; char k[12]; snprintf(k, sizeof k, "__ggen%d", i);
       set_s(s, k, guard_genre_name(i), "", OO, 2, "false"); if (!i) s->grp = GH_GENRES; else s->sub = 1; }
+    guardB[16].grpCap = GH_CAP_GENRES;
     /* the titles kept out of the guard by hand, from their own card's menu (core/guard.c keeps them): a row that only
       says what is kept out, and its words are made again with the group (guard_layout) */
-    set_s(&guardB[23], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[23].grp = GH_SET; guardB[23].info = 1; guardB[23].raw = 1;
+    set_s(&guardB[23], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[23].grp = GH_OWN; guardB[23].grpCap = GH_CAP_OWN; guardB[23].info = 1; guardB[23].raw = 1;
     /* start again: those two lists emptied — every title the person showed clear, and every one they kept out — and the
        guard's verdicts weighed again from the rules alone. Its own counts are written with the group (guard_layout), so
        the row always says what pressing it would clear today. What it does not clear is the reason anyone needed it:
        every rule on this page is left exactly as it was found. */
     set_act(&guardB[25], "__gres", "Start again — show every title under the guard again", "Resets every title you showed clear or kept out; your rules are untouched"); guardB[25].sub = 1;
     set_s(&guardB[24], "guardMode", "Guard mode", "Blur a guarded title's picture, or take its card away; its page and playing stay open. OK on a blurred card shows it first. In Hide, Discover keeps a line of how many it hid: that leads back here", GMODE, 3, "off");
+    guardB[24].grp = GH_SEE; guardB[24].grpCap = GH_CAP_SEE;
   }
   set_s(&lookAcc, "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, look_def("accent")); /* first, right under its picture */
   set_s(&lookB[1], "clockFormat", "Clock", "24-hour or 12-hour time, everywhere the app shows it", CLOCKO, 2, look_def("clockFormat"));
@@ -588,7 +621,12 @@ static void layout(void) {
   int same = S.raShown == S.shown;
   static RowA old[MAXROWS]; static float oldY[MAXROWS]; int oldN = S.optN0; memcpy(old, S.ra, sizeof old); memcpy(oldY, S.optY, sizeof oldY);
   for (int i = 0; i < S.optN; i++) { const Setting *o = &c->opts[i]; int nl = ds_lines(o); float h = 16 + 34 + (nl ? 4 + nl * DS_LH : 0) + 16; if (h < 68) h = 68;
-    float gy = o->grp && (i == 0 || c->opts[i - 1].grp != o->grp) ? GRP_H : 0; /* the group's name, in the space above the row it leads (one name, not one per row) */
+    /* a group's name, and the one honest line under it, share the space above the row they lead: the name once per group,
+       the caption measured here because this is where the letters are known to fit (and studio_fit-style checks later) */
+    int gcap = 0; if (o->grp && (i == 0 || c->opts[i - 1].grp != o->grp) && o->grpCap)
+      gcap = text_wrap_count(T(o->grpCap), CLW - 48, 3, 20, 500, 0);
+    S.optG[i] = gcap;
+    float gy = o->grp && (i == 0 || c->opts[i - 1].grp != o->grp) ? GRP_H + gcap * GRP_CAP : 0;
     if (pv_kind(o) && h < PVR_H + 16) h = PVR_H + 16; /* (a preview row: room for its window, a little more than a row at most) */
     if (!strcmp(o->k, "__support")) h = SUP_H; /* the support row: brief, first in About */
     if (o->danger) y += 19; /* (under a line, as Log out) */
@@ -1144,7 +1182,11 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT, ar = rtl ? ALIGN_LEFT : ALIGN_RIGHT; RowA *r = &S.ra[i];
   float L = rtl ? x + CLW - 24 : x + 24, R = rtl ? x + 24 : x + CLW - 24; L += nx; R += nx; y += ny;
   float fk = r->fk.v; /* (how focused: the colours turn with the highlight) */
-  if (grp_here(o, i)) line(T(o->grp), L, y - GRP_H + 4, 28, 22, 600, WHITE_A(158), 0, CLW - 48, al); /* the group's own name: small, the same letters the categories' groups use */
+  if (grp_here(o, i)) {
+    int gl = i < MAXROWS ? S.optG[i] : 0;
+    line(T(o->grp), L, y - GRP_H - gl * GRP_CAP + 4, 28, 22, 600, WHITE_A(158), 0, CLW - 48, al); /* the group's own name: small, the same letters the categories' groups use */
+    if (gl) text_draw_wrapped(T(o->grpCap), L, y - gl * GRP_CAP + 34, CLW - 48, gl, 20, 500, WHITE_A(120), 0, al, 26); /* and what its knobs do: smaller still, and only where the layout measured room for it */
+  }
   if (pv_kind(o)) { /* a preview row: its screen on the far side (playing while focused, a still a little dimmer otherwise), its value left of it */
     float sx = rtl ? R : R - PVR_W, sy = y + (h - PVR_H) / 2; gfx_opacity_push(0.8f + 0.2f * fk); /* (the still, then the scene playing over it as the focus comes; going, it fades back to the still) */
     if (fk < 0.999f) pv_draw(pv_kind(o), sx, sy, PVR_W, PVR_H, 1, 0); if (fk > 0.001f) pv_draw(pv_kind(o), sx, sy, PVR_W, PVR_H, fk, 1); gfx_opacity_pop();

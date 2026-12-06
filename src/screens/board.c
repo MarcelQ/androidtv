@@ -2478,7 +2478,7 @@ typedef struct { int kind, act, off, ci, nl, stack; float x, y, w, h, room; cons
 /* a card's whole layout: its choices and where its other parts stand (the title's lines; the reset's or Apply's words; the
    colour sources; Trailers' "Where", its tiles' words and the no-trailer line; the spoiler sample; the colour's name; a
    stop's one line of its own, saying where the rest of it lives) */
-typedef struct { int cat, confirm, n, tl, bl, wl, tln, ntl, notel; float h, bodyY, srcY, whereY, ntY, sampleY, nameY, noteY; const char *note; SItem it[32]; } SLay;
+typedef struct { int cat, confirm, n, tl, bl, wl, tln, ntl, notel, hl, hcl; float h, bodyY, srcY, whereY, ntY, sampleY, nameY, noteY, headY, hcY; const char *note, *head, *headCap; SItem it[32]; } SLay; /* head, headCap: a stop that is only one kind of knob names the kind above its choices, and says what they do to (the Content guard: how you see it, not what is kept out) */
 static SLay SL, SLo; /* the card shown, and the one it is crossfading from (a move along the rail) */
 #define RESET_BODY "Layout, size, rows, colour, clock, spoilers, screensaver and trailers go back to how they started."
 #define APPLY_BODY "Keep everything as it is now and go back to Home."
@@ -2538,13 +2538,18 @@ static void st_layout(SLay *L, int cat, int confirm) {
     L->sampleY = y + 6; y += 6 + 214 + 14 + 36 + 2 * 32 + 12; break;
   case C_GUARD: { /* what the content guard does to a card on Home. The same keys Settings ▸ General ▸ Content guard
       writes, and the rules behind them — how hard it looks, and everything it watches for — stay there: this stop is
-     only what a person sees change under their own eyes, on the cards, as they choose it. */
+     only what a person sees change under their own eyes, on the cards, as they choose it. It says so above its own
+     choices, in the same small name and line the Settings page uses for its groups: these knobs change what you SEE,
+     not what the guard keeps out (the person asked which knobs move the score — none of these do). */
+    static const char *SH_SEE = "How you see it", *SH_CAP = "These change only what you see of a title the guard has already decided about. What it counts, and how hard, are Settings, under General.";
+    L->head = SH_SEE; L->hl = text_wrap_count(T(L->head), ST_W, 2, 22, 600, 0); L->headY = y; y += L->hl * 28 + 6;
+    L->headCap = SH_CAP; L->hcl = text_wrap_count(T(L->headCap), ST_W, 3, 20, 500, 0); L->hcY = y; y += L->hcl * 26 + 14;
     n = settings_choices("guardMode", v, lb, 3);
     for (int i = 0; i < n; i++) { SItem *t = si_rowi(L, IK_OPT, 0, y, lb[i], v[i]); t->key = "guardMode"; y += t->h + 12; }
     n = settings_choices("guardUnknown", v, lb, 2);
     for (int i = 0; i < n; i++) { SItem *t = si_rowi(L, IK_OPT, 0, y, lb[i], v[i]); t->key = "guardUnknown"; y += t->h + 12; }
     SItem *sw = si_rowi(L, IK_SWITCH, 0, y, "Age on the card", NULL); sw->key = "guardChip"; y += sw->h + 12;
-    L->note = "Its rules, what it looks for and how hard, are in Settings, under General.";
+    L->note = "Measured on this TV's own titles: 14 of 107 say nothing at all, and the age rule is the only knob here that can reach those.";
     L->notel = text_wrap_count(T(L->note), ST_W, 3, 24, 400, 0); L->noteY = y; y += L->notel * 30 + 8; break; }
   case C_CLOCK: n = settings_choices("clockFormat", v, lb, 2); for (int i = 0; i < n; i++) y += si_row(L, IK_OPT, 0, y, lb[i], v[i]) + 12; break;
   case C_SAVER: n = settings_choices("ssDelay", v, lb, 5); for (int i = 0; i < n; i++) y += si_row(L, IK_OPT, 0, y, lb[i], v[i]) + 12; y += si_row(L, IK_ACT, A_SAVER, y, "Preview now", NULL) + 12; break;
@@ -2959,6 +2964,9 @@ static void st_content(Board *b, const SLay *L, float cx, float Y, float a, int 
   if (L->confirm || cat == C_APPLY) text_draw_wrapped(T(L->confirm ? RESET_BODY : APPLY_BODY), ax, Y + L->bodyY, 380, L->bl, 24, 400, WHITE_A((int)(200 * a)), 0, al, 32);
   if (!L->confirm && cat == C_TRAILERS) { int off = L->n > 1 && L->it[1].off; text_draw_wrapped(T("Where"), ax, Y + L->whereY, 380, L->wl, 24, 500, WHITE_A((int)((off ? 60 : 170) * a)), 0, al, 30);
     if (L->ntl) text_draw_wrapped(T("No trailer for this title"), ax, Y + L->ntY, 380, L->ntl, 24, 500, WHITE_A((int)(150 * a)), 0, al, 30); } /* (it still saves) */
+  if (!L->confirm && L->hl && L->head) {
+    text_draw_wrapped(T(L->head), ax, Y + L->headY, 380, L->hl, 22, 600, WHITE_A((int)(158 * a)), 0, al, 28); /* the kind of knob this card holds */
+    if (L->hcl) text_draw_wrapped(T(L->headCap), ax, Y + L->hcY, 380, L->hcl, 20, 500, WHITE_A((int)(120 * a)), 0, al, 26); } /* and what those knobs do to: see, not score */
   if (!L->confirm && L->notel) text_draw_wrapped(T(L->note), ax, Y + L->noteY, 380, L->notel, 24, 400, WHITE_A((int)(150 * a)), 0, al, 30); /* a stop that is only part of a thing says where the rest of it is */
   const char *kv = CAT_KEY[cat] ? st_kept(cat) : "";
   for (int i = 0; i < L->n; i++) { const SItem *t = &L->it[i]; if (t->kind == IK_SW) continue; float ia = a * (t->off ? 0.35f : 1); st_item_draw(b, cat, t, rtl ? cx + 380 - t->x - t->w : cx + t->x, Y + t->y, t->key ? st_row_kept(L, t) : t->val && !strcmp(t->val, kv), rtl, ia); }
@@ -3026,6 +3034,8 @@ int studio_fit_check(const char *assetDir) {
         if (t->stack ? text_width(s, 26, wt, 0) > t->room : !fit_lines(s, t->room, t->nl, 26, wt)) FAIL("\"%s\" does not fit its row (%.0f px of room, %d line%s)", s, t->room, t->nl, t->nl > 1 ? "s" : ""); }
       if (!conf && cat == C_TRAILERS) { if (!fit_lines(T("Where"), ST_W, 2, 24, 500)) FAIL("\"%s\"", T("Where")); if (!fit_lines(T("No trailer for this title"), ST_W, 2, 24, 500)) FAIL("\"%s\" does not fit in two lines", T("No trailer for this title")); }
       if (!conf && L.notel && L.note && !fit_lines(T(L.note), ST_W, L.notel, 24, 400)) FAIL("the note \"%s\" does not fit its %d lines", T(L.note), L.notel);
+      if (!conf && L.hl && L.head && !fit_lines(T(L.head), ST_W, L.hl, 22, 600)) FAIL("the group's name \"%s\" does not fit its %d lines", T(L.head), L.hl);
+      if (!conf && L.hcl && L.headCap && !fit_lines(T(L.headCap), ST_W, L.hcl, 20, 500)) FAIL("the group's line \"%s\" does not fit its %d lines", T(L.headCap), L.hcl);
       if (conf && !fit_lines(T(RESET_BODY), ST_W, 8, 24, 400)) FAIL("the reset's words do not fit");
       if (!conf && cat == C_APPLY && !fit_lines(T(APPLY_BODY), ST_W, 4, 24, 400)) FAIL("Apply's words do not fit in four lines");
       if (!conf && cat == C_COLOUR) for (int k = 0; k < L.n; k++) if (L.it[k].kind == IK_SW && text_width(T(L.it[k].lb), 24, 500, 0) > ST_W) FAIL("the colour \"%s\" is wider than its line", T(L.it[k].lb)); }
