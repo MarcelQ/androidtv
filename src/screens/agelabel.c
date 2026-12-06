@@ -72,13 +72,17 @@ static float pitch(const MPar *m) { return m->px * 1.35f; }
               "this page and the guard come from one reading, so they cannot tell you two different things."
 static float intro_h(MPar *m) { mpar(m, T(INTRO), 24, 3, 400, IW); return m->h + 26; }
 
-/* the whole page below the intro, in one walk every caller takes the same way through: draw=0 sums its height, draw=1
-   draws it (the caller has clipped to the card's inside and scrolled by sy). Every age comes from rating_age at this
-   moment, every cut and floor from guard_cut / guard_cert_floor — the engine answers, the page only repeats what it is told */
-static float layout(float y, float sy, int draw) {
+/* the whole page below the intro, in one walk every caller takes the same way through: draw=0 sums its height (x0 and sy
+   are then uninteresting), draw=1 draws it at the card's own screen corner x0 — the same corner the title and the column
+   heads are drawn from, so every row lines up under its head — clipped to the card's inside and scrolled by sy. The card
+   is drawn at screen coordinates with no origin translate, so x0 must come in or the words land a card's width to the
+   left of their own columns (it did, once, and the host that only weighs widths could not see it). Every age comes from
+   rating_age at this moment, every cut and floor from guard_cut / guard_cert_floor — the engine answers, the page only
+   repeats what it is told */
+static float layout(float x0, float y, float sy, int draw) {
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT, ear = rtl ? ALIGN_LEFT : ALIGN_RIGHT;
-  float sx = rtl ? CW - LP : LP, top = y; /* the reading edge: everything sits off it in the reading direction */
-  float wx = rtl ? sx - OFF : sx + OFF;   /* the board's words begin after the mark's and the age's columns */
+  float sx = x0 + (rtl ? CW - LP : LP), top = y; /* the reading edge: everything sits off it in the reading direction */
+  float wx = rtl ? sx - OFF : sx + OFF;          /* the board's words begin after the mark's and the age's columns */
   int gn = 0; const AgeGroup *gr = agelabel_groups(&gn); int bn = 0; const AgeBand *bd = agelabel_bands(&bn);
   MPar m;
 
@@ -93,10 +97,6 @@ static float layout(float y, float sy, int draw) {
     if (draw) text_draw_wrapped(ns, sx, y + sy, IW, 9, m.px, 400, WHITE_A(180), 0, al, pitch(&m));
     y += m.h + 14;
     int bare = gr[g].n > 0 && !gr[g].labs[0].means; /* the marks that share one meaning: named together, not a row each */
-    for (int k = 0; k < gr[g].n; k++) { /* remember every mark of this group with the age the engine reads for it: a later
-                                            board writing the same mark can then say so, in either layout */
-      Rating r; memset(&r, 0, sizeof r); snprintf(r.rating, sizeof r.rating, "%s", gr[g].labs[k].lab);
-      if (sn < 32) { slab[sn] = gr[g].labs[k].lab; sage[sn] = rating_age(&r); sn++; } }
     if (bare) {
       char ms[460]; size_t q = 0; ms[0] = 0;
       for (int k = 0; k < gr[g].n; k++) { if (q + strlen(gr[g].labs[k].lab) + 6 > sizeof ms) break;
@@ -106,20 +106,24 @@ static float layout(float y, float sy, int draw) {
                                         and tests/labels pins that for this whole group) */
       if (draw) text_draw_wrapped(ms, sx, y + sy, IW, 9, m.px, 600, WHITE_A(230), 0.3f, al, pitch(&m));
       y += m.h + 14;
+      for (int k = 0; k < gr[g].n; k++) { /* a named-together mark still counts as named: a later board writing it says so */
+        Rating r; memset(&r, 0, sizeof r); snprintf(r.rating, sizeof r.rating, "%s", gr[g].labs[k].lab);
+        if (sn < 32) { slab[sn] = gr[g].labs[k].lab; sage[sn] = rating_age(&r); sn++; } }
       continue;
     }
     for (int k = 0; k < gr[g].n; k++) {
       const AgeLabel *L = &gr[g].labs[k];
       Rating r; memset(&r, 0, sizeof r); snprintf(r.rating, sizeof r.rating, "%s", L->lab);
       int age = rating_age(&r);                                  /* the age the app weighs: asked, never copied */
+      /* a mark already named by an earlier board's rows — never the row's own mark against itself, which once made every
+         line on the page end with the same boilerplate and the page read as a wall of repeated sentences */
       const char *dup = 0;
       for (int q = 0; q < sn; q++) if (slab[q] && !strcasecmp(slab[q], L->lab)) {
-        dup = sage[q] == age ? "The same mark under another board, and the same age."
-                             : "The same mark under another board, and a different age: the app weighs it by the country whose card it is.";
+        dup = sage[q] == age ? "A mark another board writes too, at the same age."
+                             : "Another board writes this mark at a different age: the app weighs it by the country whose card it is.";
         break; }
       char ms[900]; snprintf(ms, sizeof ms, "%s%s%s", L->means ? L->means : "", dup ? " " : "", dup ? dup : "");
       mpar(&m, T(ms), 23, 2, 400, ROOM);
-      float lh27 = text_line_height(27) + 4, lhm = text_line_height(m.px) + 4;
       if (draw) {
         text_draw(L->lab, sx, y + sy, 27, 700, WHITE_A(255), 0.4f, LABW - 14, al); /* a mark, as its board writes it: never translated */
         char num[8]; snprintf(num, sizeof num, "%d", age);
@@ -127,7 +131,11 @@ static float layout(float y, float sy, int draw) {
         text_draw(num, ax, y + sy + 1, 27, 600, WHITE_A(age >= 0 ? 225 : 150), 0, AGEW - 10, ear);
         text_draw_wrapped(T(ms), wx, y + sy, ROOM, 9, m.px, 400, WHITE_A(215), 0, al, pitch(&m));
       }
-      y += (lhm > lh27 ? lhm : lh27) + 12;
+      /* the row is as tall as its tallest piece — the mark's line, or the whole note's wrapped height: a one-line
+         advance here once drew every row of the page partly over its neighbour */
+      float lh27 = text_line_height(27) + 4, rh = m.h > lh27 ? m.h : lh27;
+      y += rh + 12;
+      if (sn < 32) { slab[sn] = L->lab; sage[sn] = age; sn++; } /* only now named: this row cannot match its own mark */
     }
     y += 10;
   }
@@ -182,7 +190,7 @@ static float layout(float y, float sy, int draw) {
 
 static float ease_q(float x) { return x <= 0 ? 0 : x >= 1 ? 1 : 1 - powf(1 - x, 4); } /* ~ cubic-bezier(.23,1,.32,1) */
 static float scroll_max(void) { /* the body's height over the viewport left under the title and the intro */
-  MPar m; float ih = intro_h(&m), body = layout(0, 0, 0);
+  MPar m; float ih = intro_h(&m), body = layout(0, 0, 0, 0); /* (measuring: x0 and sy are uninteresting) */
   float vp = SHB - 2 * LP - (text_line_height(40) + 14 + ih + 46 + 20), mx = body - vp; /* (46: the column heads; 20: their air) */
   return mx < 0 ? 0 : mx; }
 static void close_card(void) { if (!G.open) return; G.open = 0; G.outAt = app_now(); }
@@ -237,10 +245,10 @@ static void draw(void) {
   text_draw(T("What it covers"), wx, hpx, 20, 600, WHITE_A(150), 0.6f, ROOM, al);
   ty = hpx + text_line_height(20) + 20;
   /* the scrolling words: clipped inside the card, drawn from ty with the page's own walk */
-  float vp = H - (ty - y), h0 = layout(0, 0, 0), mx = scroll_max();
+  float vp = H - (ty - y), h0 = layout(0, 0, 0, 0), mx = scroll_max();
   if (scl > mx) scl = mx; if (scl < 0) scl = 0;
   gfx_clip_push(x + LP * 0.5f, ty, W - LP, vp);
-  layout(ty, -(scT.v < 0 ? 0 : scT.v), 1);
+  layout(x, ty, -(scT.v < 0 ? 0 : scT.v), 1); /* (the card's own corner: the same one the title and the heads are drawn from) */
   gfx_clip_pop();
   if (mx > 1) { /* the page's height in a quiet line at the near edge: where you are in it */
     float thx = rtl ? x + LP * 0.5f : x + W - LP * 0.5f - 3, trk = vp - 12, k = scl / mx;
@@ -271,7 +279,7 @@ int agelabel_fit_check(const char *assetDir) {
     lc = i < 0 ? "en" : i18n_lang_code(i); if (i >= 0 && !strcmp(lc, "en")) continue;
     i18n_init(assetDir, lc);
     notfit = 0; badwhat[0] = 0;
-    float h = layout(0, 0, 0);
+    float h = layout(0, 0, 0, 0);
     if (notfit) FAIL("%d paragraph%s %s past their lines even shrunk to %d px — the first: \"%s\"",
       notfit, notfit == 1 ? "" : "s", notfit == 1 ? "stands" : "stand", MAXSH, badwhat);
     if (text_width(T("What the age labels mean"), 40, 700, -0.5f) > IW) FAIL("the title does not fit the card");
