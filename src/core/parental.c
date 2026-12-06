@@ -75,10 +75,20 @@ static void keep(const Kept *k) {
 typedef struct Ask { char id[16]; int nw; ParGuideCb cb[4]; void *ud[4]; struct Ask *next; } Ask; /* waiters on one request */
 static Ask *flying; /* the requests on their way: a second ask for one joins it */
 
-/* the IMDb id inside an id: an episode's "tt0944947:3:5" is its show's, and so is its guide */
+/* the IMDb id inside an id: an episode's "tt0944947:3:5" is its show's, and so is its guide. The id may come bare or
+   with the addon's kind in front of it ("imdb:tt0111167"), which is read the way board.c's guard_tt reads it: "tt" at the
+   start of the id or just after a colon, digits behind it, an id's worth of them (eight, which is what IMDb's own are),
+   and an episode's season and episode after a colon are left off. Anything else that happens to hold "tt" — a channel's
+   or a link's id — is not an IMDb id and gets no report asked for it. */
 static int tt_of(const char *id, char *out, size_t cap) {
-  size_t n = 0; if (!id || strncmp(id, "tt", 2) || n >= cap) return 0;
-  while (id[n] && id[n] != ':' && n + 1 < cap) { out[n] = id[n]; n++; } out[n] = 0; return n > 2; }
+  if (!id) return 0;
+  for (const char *p = id; (p = strstr(p, "tt")); p++) {
+    if (p != id && p[-1] != ':') continue;
+    if (p[2] < '0' || p[2] > '9') continue;
+    size_t n = 2; while (n < 12 && p[n] >= '0' && p[n] <= '9') n++;
+    if (n < 8 || n >= cap) continue;
+    memcpy(out, p, n); out[n] = 0; return 1; }
+  return 0; }
 
 /* a category's level: the one with the most votes other than "none", dropped when "none" has as many or more
    (some vote for everything: without this every film would show all five). The counts are kept as well: a level standing
@@ -202,10 +212,16 @@ static int cert_read(const char *id, CKept *k) {
   char p[1300]; cert_path(id, p, sizeof p); FILE *f = fopen(p, "r"); if (!f) return 0;
   char ln[128]; int ok = 0, age = -1, weak = 0, nc = 0, hi = 0, lo = 0; long at = 0; char cc[8] = "", lab[32] = "";
   if (fgets(ln, sizeof ln, f)) {
-    char l2[32];                                    /* the label is the last field and may be empty: a title with no cards at all has nothing to name */
-    int n = sscanf(ln, "v1 %ld %d %d %d %d %d %7s %31[^\n]", &at, &age, &weak, &nc, &hi, &lo, cc, l2);
+    /* Nine fields, the last of them allowed to be empty: a title IMDb lists no cards for has no country and no label to
+       name. An empty last field makes the run at the end of the format fail, and a cache line read as broken is a cache
+       line treated as absent — which for such a title would mean opening its missing file once a frame forever instead of
+       once a run. So seven fields is a whole line, and its label is whatever is left after them, spaces and all. */
+    char l2[40];
+    int n = sscanf(ln, "v1 %ld %d %d %d %d %d %7s %39[^\n]", &at, &age, &weak, &nc, &hi, &lo, cc, l2);
     ok = n >= 7 && age >= -1 && age <= 25 && weak >= 0 && weak <= 1 && nc >= 0 && nc <= 512 && hi >= 0 && hi <= 25 && lo >= 0 && lo <= 25;
-    if (ok && n >= 8) snprintf(lab, sizeof lab, "%s", l2);
+    if (ok) { const char *s = n >= 8 ? l2 : ""; while (*s == ' ') s++;
+      size_t l = strlen(s); while (l && (s[l - 1] == '\n' || s[l - 1] == '\r' || s[l - 1] == ' ')) l--;
+      if (l > sizeof lab - 1) l = sizeof lab - 1; memcpy(lab, s, l); lab[l] = 0; }
     if (!strcmp(cc, "---")) cc[0] = 0; }            /* (written for a title IMDb lists no cards for) */
   fclose(f);
   if (!ok || time(NULL) - at > (age >= 0 ? 30 : 3) * 86400L) return 0;
@@ -216,7 +232,9 @@ static int cert_read(const char *id, CKept *k) {
 static void cert_write(const char *id, const CKept *k) {
   char p[1300], d[1300]; snprintf(d, sizeof d, "%s/cache/cert", store_data_dir()); mkdir(d, 0755); cert_path(id, p, sizeof p);
   FILE *f = fopen(p, "w"); if (!f) return;
-  fprintf(f, "v1 %ld %d %d %d %d %d %3s %s\n", (long)time(NULL), k->c.age, k->c.weak, k->c.nc, k->c.hi, k->c.lo,
+  /* %.3s, not %3s: the field is a country code of two or three letters and must not be padded out to three, because the
+     label behind it is read as the rest of the line and a pad character would be the first thing it saw. */
+  fprintf(f, "v1 %ld %d %d %d %d %d %.3s %s\n", (long)time(NULL), k->c.age, k->c.weak, k->c.nc, k->c.hi, k->c.lo,
           k->c.cc[0] ? k->c.cc : "---", k->c.lab); fclose(f); }
 
 static void on_cert(int st, const unsigned char *body, size_t len, void *ud) {
@@ -256,9 +274,15 @@ static void on_cert(int st, const unsigned char *body, size_t len, void *ud) {
 
 void certificates_get(const char *id, ParCertCb cb, void *ud) {
   char t[16]; if (!tt_of(id, t, sizeof t)) return;                        /* an episode: its show's cards, as its guide is */
-  for (int i = 0; i < ckeptN; i++) if (!strcmp(ckept[i].id, t)) { if (cb) cb(&ckept[i].c, ud); return; }
+  for (int i = 0; i < ckeptN; i++) if (!strcmp(ckept[i].id, t)) { if (ckept[i].have) { if (cb) cb(&ckept[i].c, ud); return; } break; }
+  /* ^ an entry kept by a look alone (parental_cert_known, drawing a card) says only that there was no file to read: the
+     title is asked for as usual, and the look is what stops that file being opened again for the same card a frame later */
   { CKept k; if (cert_read(t, &k)) { ckeep_add(&k); if (cb) cb(&k.c, ud); return; } }
-  for (CAsk *f = cflying; f; f = f->next) if (!strcmp(f->id, t)) { if (cb && f->nw < 4) { f->cb[f->nw] = cb; f->ud[f->nw] = ud; f->nw++; } return; }
+  for (CAsk *f = cflying; f; f = f->next) if (!strcmp(f->id, t)) { if (cb && f->nw < 4) { f->cb[f->nw] = cb; f->ud[f->nw] = ud; f->nw++; } return; }   /* (already on its way: this one is told when it lands) */
+  /* A page of cards is a hundred titles, and a page turned is a hundred more: three asks on their way is what the mirror
+     is owed, whoever asked. The same title joining a flying ask costs nothing, so a slow mirror slows the rest rather
+     than being leaned on; the asks that wait are simply asked again when the cards are weighed again. */
+  { int fly = 0; for (CAsk *f = cflying; f; f = f->next) fly++; if (fly >= 3) return; }
   CAsk *a = calloc(1, sizeof *a); if (!a) return; snprintf(a->id, sizeof a->id, "%s", t);
   if (cb) { a->cb[0] = cb; a->ud[0] = ud; a->nw = 1; }
   char url[160]; snprintf(url, sizeof url, CERT_URL, t);
@@ -268,11 +292,58 @@ void certificates_get(const char *id, ParCertCb cb, void *ud) {
    never as a certificate for all ages). A title asked about before but not answered is opened from disk once, and the
    answer stays in memory for the run; when a card arrives later the guard weighs the card again (core/guard.c keeps the
    age its verdict was weighed with). */
+/* what is kept for a title, memory then disk, asked for neither: the pointer is into this file's own table, so take what
+   is needed from it at once rather than holding it across another title. NULL when nothing is kept — which for a title
+   IMDb has no cards for is a fact, and is remembered as one so its missing file is opened once a run, not once a frame. */
+const ParCert *parental_cert_known(const char *id) {
+  char t[16]; if (!tt_of(id, t, sizeof t)) return NULL;
+  for (int i = 0; i < ckeptN; i++) if (!strcmp(ckept[i].id, t)) return ckept[i].have ? &ckept[i].c : NULL;
+  CKept k; if (!cert_read(t, &k)) { memset(&k, 0, sizeof k); snprintf(k.id, sizeof k.id, "%s", t); k.c.age = -1; k.have = 0; }
+  ckeep_add(&k);
+  for (int i = 0; i < ckeptN; i++) if (!strcmp(ckept[i].id, t)) return ckept[i].have ? &ckept[i].c : NULL;
+  return NULL; }
+
 int parental_cert_age(const char *id) {
-  char t[16]; if (!tt_of(id, t, sizeof t)) return 0;
-  for (int i = 0; i < ckeptN; i++) if (!strcmp(ckept[i].id, t)) return ckept[i].c.age > 0 ? ckept[i].c.age : 0;
-  CKept k; if (!cert_read(t, &k)) { memset(&k, 0, sizeof k); snprintf(k.id, sizeof k.id, "%s", t); k.c.age = -1; k.have = 1; }
-  ckeep_add(&k); return k.c.age > 0 ? k.c.age : 0; }
+  const ParCert *c = parental_cert_known(id);
+  return c && c->age > 0 ? c->age : 0; }
+
+/* ---- what the app already has for a title, read without asking. The boards and the title page show the report's words
+   where titles are chosen (ui/report.c): a card that only wants words to draw asks the mirror nothing at all, and over
+   the reports a device has already gathered (208 on the one this work was driven on) that is most of what a person sees. */
+static char pgNone[KEEP][16]; static int pgNoneN, pgNoneNext;    /* asked the disk, found no file: said once per title, never once a frame */
+static int pg_seen_none(const char *id) { for (int i = 0; i < pgNoneN; i++) if (!strcmp(pgNone[i], id)) return 1; return 0; }
+
+const ParGuide *parental_known(const char *id) {
+  char t[16]; if (!tt_of(id, t, sizeof t)) return NULL;
+  for (int i = 0; i < keptN; i++) if (!strcmp(kept[i].id, t)) return &kept[i].g;
+  if (pg_seen_none(t)) return NULL;
+  Kept k;
+  if (!disk_read(t, &k)) {
+    int j = pgNoneN < KEEP ? pgNoneN++ : pgNoneNext; pgNoneNext = (pgNoneNext + 1) % KEEP; snprintf(pgNone[j], sizeof pgNone[j], "%s", t);
+    return NULL; }
+  keep(&k);
+  for (int i = 0; i < keptN; i++) if (!strcmp(kept[i].id, t)) return &kept[i].g;
+  return NULL; }
+
+/* the age as the country whose cards the app reads wrote it: IMDb's own label, letter for letter ("12", "15", "18",
+   "12A", "Tous publics"), and the country's code in front of it when that card is not the country the app's language
+   points at — a Polish card on an English television reads "PL 12", because whose number it is belongs with the number.
+   With no card kept, the official rating the viewer notice uses (core/rating.c: TMDB for the app's country, else Wikidata)
+   says it in that country's letters. A number is never turned into another country's letters, and letters into a number:
+   a television in the United Kingdom shows 12/15/18 because that is the card it has, not because 13 was renamed.
+   0 and -1 mean what ParCert.age means: an age for all ages, and nothing known. */
+int parental_age_label(const char *id, char *out, size_t cap) {
+  if (out && cap) out[0] = 0;
+  char t[16]; if (!tt_of(id, t, sizeof t)) return -1;
+  const ParCert *c = parental_cert_known(t);
+  if (c && c->age >= 0 && c->lab[0]) {
+    if (out) { if (!strncasecmp(c->cc, rating_cc(), 2)) snprintf(out, cap, "%.23s", c->lab);
+               else snprintf(out, cap, "%.3s %.23s", c->cc, c->lab); }
+    return c->age; }
+  const Rating *r = rating_known(t);
+  int ag = rating_age(r);
+  if (r && ag >= 0 && r->rating[0]) { if (out) snprintf(out, cap, "%s", r->rating); return ag; }
+  return -1; }
 
 /* the guide's sentences for one category of a title whose answer is in hand ("" when it wrote none, or when this run has
    let the answer go again: the words are only ever read where the report itself is, so losing them loses nothing that

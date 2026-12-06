@@ -14,6 +14,9 @@ void rating_get(const char *type, const char *id, RatingCb cb, void *ud);
    pt Portugal's), US when the language names none. core/parental.c reads IMDb's own certificates by the same country,
    so the age on a card and the age a parent chose a language for are the same number */
 const char *rating_cc(void);
+/* what is kept for a title in this language already, without asking: NULL when nothing is. The boards read this while
+   they draw a card, where asking would mean one request for every poster on the screen. */
+const Rating *rating_known(const char *id);
 /* a certification as an age: 0 all ages, 7, 12, 13, 16, 18...; -1 when it says none we can read */
 int rating_age(const Rating *r);
 #endif

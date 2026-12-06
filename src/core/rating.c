@@ -79,6 +79,14 @@ static void on_find(int st, const unsigned char *body, size_t len, void *ud) {
   net_json_free(j);
   if (!ok) wiki(a);
 }
+/* what is kept for a title in this language, without asking for it: the boards draw a card's age and cannot afford one
+   request per poster. The key is the one rating_get keeps under, the full language code, so pt and pt-BR keep their own
+   answers. */
+const Rating *rating_known(const char *id) {
+  if (!id || !*id) return NULL;
+  char k[40]; snprintf(k, sizeof k, "r%s%s", id, i18n_lang());
+  for (int i = 0; i < keptN; i++) if (!strcmp(kept[i].k, k)) return &kept[i].r;
+  return NULL; }
 /* the country whose certification to show, by the app's language: the two-letter code first, the full code winning when
    the table has it (pt is Portugal's, pt-BR Brazil's). One place states it, because the viewer notice and IMDb's own
    certificates (core/parental.c) have to agree about which country's age a title has. */

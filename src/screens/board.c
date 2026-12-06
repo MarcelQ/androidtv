@@ -21,6 +21,7 @@
 #include "ui/img.h"
 #include "ui/widgets.h"
 #include "ui/sound.h"
+#include "ui/report.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -447,9 +448,34 @@ static void fy_guard(const Item *it, float x, float y, float w, float h) {
    stays shown clear — its cards, its search result and its trailer agree. A second OK opens it: the way to a title is
    never taken away, only its picture and words kept back until the person asks (core/guard.c keeps that choice by id) */
 static int guard_ok_first(const Item *it) { return guard_ask_open(it, it ? guard_pg_of(it) : NULL); }
+/* The age rating for the words the cards and the title's page show (ui/report.c), asked for at most the title the person
+   is looking at: the page's own and the card under the focus. Never a whole grid — the mirror is owed one request per
+   title, and a page of cards is a hundred titles — and a title asked this run is not asked again. `asked` is set before the
+   request goes out, so a mirror that never answers is leaned on once per title rather than once a frame; the answers that
+   do come are kept by core/parental.c itself (30 days, and 3 for a title its list says nothing about). */
+#define GCERT_N 32
+typedef struct { char tt[16]; int tries; double at; } CertAsk;
+static CertAsk certAsk[GCERT_N]; static int certPos;
+static void report_ask_item(const Item *it) {
+  if (!it || !it->id[0]) return;
+  char tt[16]; if (!guard_tt(it, tt, sizeof tt)) return;              /* (an episode's id turns itself away: its cards are its show's, and its show's page asks for them) */
+  if (parental_cert_known(tt)) return;                                /* its cards are already in hand, from memory or from disk */
+  CertAsk *e = NULL;
+  for (int i = 0; i < GCERT_N; i++) if (certAsk[i].tt[0] && !strcmp(certAsk[i].tt, tt)) { e = &certAsk[i]; break; }
+  if (e) { if (e->tries >= 3 || app_now() - e->at < 20) return; }     /* asked and nothing came: a few tries, a pause between them, never one a frame */
+  else { int j = certPos; certPos = (certPos + 1) % GCERT_N; e = &certAsk[j]; memset(e, 0, sizeof *e); snprintf(e->tt, sizeof e->tt, "%s", tt); }
+  e->tries++; e->at = app_now();
+  certificates_get(tt, NULL, NULL); }
+static void report_ask_board(Board *b) {
+  if (b->hero.id[0]) report_ask_item(&b->hero);
+  if (b->rowIdx < 0 || b->rowIdx >= b->n) return;
+  Row *r = &b->rows[b->rowIdx]; if (!guard_row(r) || !r->items.n) return;
+  int c = r->col; if (c < 0) c = 0; if (c >= r->items.n) c = r->items.n - 1;
+  report_ask_item(&r->items.items[c]); }   /* (guard_tt turns an episode's id away, so an episode card asks nothing) */
 static void guard_ask_board(Board *b) {
   if (app_now() - gcfAt > 2) guard_conf_now(); /* the rules may have moved while these boards stood */
   bg_art_soft(b->heroSet && guard_hero(b)); /* the page's picture, soft while its title guards: asked to see it (OK on its card), it comes back clear */
+  report_ask_board(b); /* the age the cards and the page say, for the one title being looked at: the guard's own rules do not decide that */
   if (!GCF.mode) return;
   for (int d = -1; d <= 2; d++) { int i = b->rowIdx + d; if (i < 0 || i >= b->n) continue;
     Row *r = &b->rows[i]; if (!guard_row(r)) continue;
@@ -1721,7 +1747,13 @@ static void card_at(const Row *r, const Item *it, const CardPrep *cp, float x, f
   else { int sh = gone ? card_draw_wh(it, x, y, cw, ch, land(r), r->label, 0) : card_draw_prep(it, cp, x, y, cw, ch, land(r), r->label, load);
     if (!gone && guard_card(r, it)) { char gb[600]; float d = cw * 0.17f; if (d < 26) d = 26; if (d > 74) d = 74; /* (the eye as big as a hidden episode's still carries it) */
       spoil_guard(it, guard_art(r, it, gb, sizeof gb), x, y, cw, ch, CARD_R, d, cine_keep(r, ly, y, ch)); } /* (a guarded card: its art out of focus in its own shape, the same eye, and what guarded it named under it; its name stays whole; OK shows it clear) */
-    if (cine_own(r, ly) && sh >= 0 && strcmp(it->id, LIVE_ALL_ID)) { int in = r->items.n && (uintptr_t)it >= (uintptr_t)r->items.items && (uintptr_t)it < (uintptr_t)(r->items.items + r->items.n); cine_words(r, in ? (int)(it - r->items.items) : -1, it, x, y, cw, ch); } } /* (a stand-in already says its name) */
+    if (cine_own(r, ly) && sh >= 0 && strcmp(it->id, LIVE_ALL_ID)) { int in = r->items.n && (uintptr_t)it >= (uintptr_t)r->items.items && (uintptr_t)it < (uintptr_t)(r->items.items + r->items.n); cine_words(r, in ? (int)(it - r->items.items) : -1, it, x, y, cw, ch); } /* (a stand-in already says its name) */
+    /* and the age the title's own country wrote on it, in the corner nobody else took. Drawn after the guard's shade on
+       purpose: the guard keeps a picture out of focus and never a word, and this is a word — the one that says why the
+       picture was kept back in the first place. Only where the guard itself weighs (guard_card): the person's own
+       Continue Watching and Library places, Live TV and an episode card are left as they are, and a card too small for
+       the word leaves it to the title's own page (ui/report.c). */
+    if (!gone && guard_card(r, it)) report_chip(it, x, y, cw, ch, cine_keep(r, ly, y, ch)); }
   if (k != 1) gfx_scale_pop(); }
 static int tr_can(const Row *r);
 /* the trailer's card at full growth, from the poster at rest (fx: its left, already mirrored; cy: its top): 16:9, a little

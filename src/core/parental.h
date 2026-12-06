@@ -54,6 +54,20 @@ void certificates_get(const char *id, ParCertCb cb, void *ud);    /* the same id
 /* the age kept in memory for a title right now, 0 when nothing is known of it (not asked, not kept, or a card for all
    ages). Reads memory only, because the guard asks it while weighing a card; certificates_get is what puts it there. */
 int parental_cert_age(const char *id);
+
+/* ---- read without asking: what this app already has for a title, memory then the disk once per title per run. The
+   boards and the title page draw the report's words where titles are chosen (ui/report.c), and a card that only wants
+   words to show asks the mirror nothing — a device that has gathered reports keeps showing them, and a title IMDb has no
+   cards for is remembered as having none rather than having its missing file opened once a frame. NULL: nothing kept.
+   The pointer is into this file's own table: copy what is wanted out of it, do not hold it over another title. */
+const ParGuide *parental_known(const char *id);
+const ParCert *parental_cert_known(const char *id);
+/* the age as the country whose cards the app reads wrote it — IMDb's own label letter for letter ("12", "15", "18",
+   "12A", "Tous publics"), its country's code in front when that card is not the country the app's language points at
+   ("PL 12"), and the official rating the viewer notice uses (core/rating.c) when no card was kept. Never a number
+   turned into another country's letters: a television in the United Kingdom shows 12/15/18 because that is the card it
+   has. Returns the age (0: for all ages, -1: nothing known) and writes the words when `out` is given. */
+int parental_age_label(const char *id, char *out, size_t cap);
 /* the sentences the guide wrote under one category, as one run of words ("" when it wrote none). Read by id rather than
    carried in ParGuide: a title's sentences run to 1.5 kB and the reports ride in tables that are copied about, so the
    words stay where they were kept and the guard looks them up when it weighs a card */

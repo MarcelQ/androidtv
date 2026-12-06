@@ -11,6 +11,7 @@
 #include "ui/img.h"
 #include "ui/icon.h"
 #include "ui/widgets.h"
+#include "ui/report.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -395,7 +396,8 @@ static void draw(void) {
   for (int g = 0; g < S.ngh; g++) { float ga = 1 - (float)((now - S.gh[g].goneAt) / 0.18); if (ga <= 0) continue; /* (leaving: a short fade where it was) */
     gfx_opacity_push(ga); GLuint t = S.gh[g].pu[0] ? img_get_shaped(S.gh[g].pu, 236, 354, 16, 0) : 0; if (t) ph_picture(t, S.gh[g].x, S.gh[g].y, 236, 354, 16, WHITE_A(255)); else ph_surface(S.gh[g].x, S.gh[g].y, 236, 354, 16);
     int gl = !strcmp(S.gh[g].it.type, "link") || !strcmp(S.gh[g].it.type, "collection"); /* (a guarded title leaving: its art goes out of focus with it; its name stays whole) */
-    if (!gl) spoil_guard(&S.gh[g].it, S.gh[g].pu, S.gh[g].x, S.gh[g].y, 236, 354, 16, 40, 0);
+    if (!gl) { spoil_guard(&S.gh[g].it, S.gh[g].pu, S.gh[g].x, S.gh[g].y, 236, 354, 16, 40, 0);
+      report_chip(&S.gh[g].it, S.gh[g].x, S.gh[g].y, 236, 354, 0); }   /* (its age goes with it, out of the same shade) */
     text_draw(S.gh[g].it.name, rtl ? S.gh[g].x + 236 - 2 : S.gh[g].x + 2, S.gh[g].y + 354 + 12, 25, 600, WHITE_A(217), 0, 232, al);
     gfx_opacity_pop(); }
   for (int pass = 0; pass < 2; pass++) for (int i = 0; i < S.items.n && i < SMAX; i++) { if ((i == fi) != pass) continue; /* the focused poster last, over its neighbours as it grows */
@@ -412,7 +414,8 @@ static void draw(void) {
     else if (gone && ra > 0) card_standin(it, x, y, 236, 354, 16, 0, is_coll(it) ? 44 : 0); /* (a collection: its tag stays clear) */
     else if (ra < 1 && !is_lnk(it)) { if (gone) ph_surface(x, y, 236, 354, 16); else ph_picture(0, x, y, 236, 354, 16, WHITE_A(255)); } /* (its turn not come: the waiting surface) */
     if (ra > 0 && tex[i]) { if (ra < 1) gfx_opacity_push(ra); ph_picture(tex[i], x, y, 236, 354, 16, WHITE_A(255)); if (ra < 1) gfx_opacity_pop(); }
-    if (ra > 0 && !is_lnk(it) && !is_coll(it)) spoil_guard(it, srcs[i], x, y, 236, 354, 16, 40, 0); /* (the content guard's shade over the poster it stands on: the very blur, eye and reason a hidden episode's still takes, so the card reads as the app's own) */
+    if (ra > 0 && !is_lnk(it) && !is_coll(it)) { spoil_guard(it, srcs[i], x, y, 236, 354, 16, 40, 0); /* (the content guard's shade over the poster it stands on: the very blur, eye and reason a hidden episode's still takes, so the card reads as the app's own) */
+      report_chip(it, x, y, 236, 354, 0); }   /* (and the age the title's own country wrote, out of the shade: a searched-for title is exactly where a parent wants that number) */
     if (is_coll(it)) { const char *tg = T("Collection"); float fs = 18, tw = text_width(tg, fs, 700, 0.2f), h = 32, w = 12 + 8 + 8 + tw + 12, px = rtl ? x + 236 - 12 - w : x + 12, py = y + 354 - 12 - h; /* a collection: the app's glass tag on its poster */
       gfx_rrect(px, py, w, h, h / 2, BLACK_A(165)); gfx_ring(px, py, w, h, h / 2, 1.2f, WHITE_A(44)); gfx_circle(px + 12 + 4, py + h / 2, 4, ACC2 | 0xff000000u); text_draw(tg, px + 12 + 8 + 8, py + (h - text_line_height(fs)) / 2, fs, 700, WHITE_A(240), 0.2f, 0, ALIGN_LEFT); }
     if (pass && hp > 0 && !is_coll(it)) hold_trace_draw(x, y, 236, 354, 16, ease_apply(EASE_IN_OUT, hp));

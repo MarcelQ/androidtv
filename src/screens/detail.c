@@ -22,6 +22,7 @@
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include "ui/sound.h"
+#include "ui/report.h"
 #include "core/store.h"
 #include "screens/revpanel.h"
 #include "core/parental.h"
@@ -789,12 +790,17 @@ static void draw(void) {
   if (!drewLogo) { char sk[80]; snprintf(sk, sizeof sk, "logo:%s", ID()); int n = sx_text_wrapped(sk, DC.name, lx, y, W * 0.7f, 2, 78, 800, WHITE_A(255), -1.6f, al, 78 * 1.04f); y += n * 78 * 1.04f; }
   y += 22;
   meta_draw_p(&DC.mp[drewLogo ? 1 : 0], lx, y, WHITE_A(230), al); y += text_line_height(27);
-  /* the facts: the awards in gold, the country */
+  /* the facts: the awards in gold, the country, and what the report says — the age as the title's own country wrote it and
+     the categories its voters agreed on (ui/report.c). Those words cost nothing to show: the page asked for the report and
+     the age rating when it opened, and this only reads what came back (a page with no facts of its own still gets them). */
   if (D.nfacts) { y += 12; float fx = lx, fy = y, flh = text_line_height(24);
     for (int i = 0; i < 3; i++) { if (!D.facts[i][0]) continue; uint32_t c = i == 0 ? RGB(0xf5, 0xc5, 0x18) : WHITE_A(204); float iw = 24 + 8;
       icon_draw(i == 0 ? "d_award" : i == 1 ? "d_country" : "collection", rtl ? fx - 24 : fx, fy + flh / 2 - 12, 24, i == 0 ? c : WHITE_A(166));
       float tw = text_draw(D.facts[i], rtl ? fx - iw : fx + iw, fy, 24, i == 0 ? 600 : 500, c, 0, 0, al); fx += (rtl ? -1 : 1) * (iw + tw + 30); }
+    float used = fx > lx ? fx - lx : lx - fx, room = W * 0.7f - used;   /* what is left of the column's width: the age and the report's words take the rest of the line */
+    if (room > 90) report_line(&D.p.it, fx, fy, 24, WHITE_A(204), al, room);
     y += flh; }
+  else if (report_line(&D.p.it, lx, y + 12, 24, WHITE_A(204), al, W * 0.7f) > 0) y += 12 + text_line_height(24);
   /* more: the synopsis, then the people; they wait for the details and fade up together */
   float moreTop = y;
   if (D.moreA.v > 0.001f && !D.moreWait) { float mk = OUTK > 0 ? (1 - OUTK) * (1 - OUTK) : D.moreIn.on ? 1 - powf(1 - timer_x(&D.moreIn), 3) : 1;
