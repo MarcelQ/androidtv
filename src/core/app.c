@@ -11,6 +11,7 @@
 #include "core/best.h"
 #include "core/keys.h"
 #include "core/store.h"
+#include "core/guard.h"
 #include "core/json.h"
 #include "core/i18n.h"
 #include "ui/shared.h"
@@ -83,7 +84,7 @@ void app_launch_params(const char *json) {
 int (*app_resume_hook)(const Item *it);
 void (*app_card_menu_hook)(const Item *it);
 void (*app_play_hook)(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
-void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) { if (!s->url[0]) { app_open_external(s->ext, s->name); return; } if (btr_under()) btr_handover(); else btr_release(); /* a trailer on: the player's art comes over it, then it goes */ /* one decoder: the background trailer lets go first */ if (app_play_hook) app_play_hook(s, type, id, vid, fromStart); else toast(T("Could not play"), 2000, NULL); }
+void app_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) { if (!s->url[0]) { app_open_external(s->ext, s->name); return; } if (btr_under()) btr_handover(); else btr_release(); /* a trailer on: the player's art comes over it, then it goes */ /* one decoder: the background trailer lets go first */ if (type && (!strcmp(type, "movie") || !strcmp(type, "series"))) guard_watch(id, NULL); /* the content guard (core/guard.h): this title is being WATCHED, so from now its cards stand clear wherever they come — a guard that kept back the picture of a film the person is sitting through hides their own viewing instead of protecting them. Only a title's own playing says so: a channel is not a title, and a trailer is not a watch */ if (app_play_hook) app_play_hook(s, type, id, vid, fromStart); else toast(T("Could not play"), 2000, NULL); }
 static char fromStartOnce[160];
 /* "Watch from the beginning": the next play of this title/episode ignores the saved position */
 void app_play_from_start(const Item *it) {
@@ -1002,8 +1003,8 @@ static void ok_up(void) {
   Screen *ov = okHold.ov; (void)ov;
   if (wasDown && !menu && has) { /* short press = the card's normal action */
     if (ov) { if (app_overlay == ov && ov->open) ov->open(&it); return; }
-    if (guard_ask_open(&it, NULL)) { /* the content guard's first OK: the card is shown clear and the key stops here, whichever way its card opens (Play from Home, the page, a channel). The next OK plays it as any other title */
-      sound_play(SND_TOGGLE); fprintf(stderr, "[guard] %s — shown clear from its card's OK\n", it.id); return; }
+    if (guard_ask_open(&it, NULL)) { /* the content guard's first OK: the card is shown clear for a peek and the key stops here, whichever way its card opens (Play from Home, the page, a channel). The next OK plays it as any other title; moving to another title puts its picture back, and watching it is what keeps it clear (core/guard.h) */
+      sound_play(SND_TOGGLE); return; } /* (the guard logs the peek itself, with what guarded the title) */
     if (home_play_key(&it)) return; /* (Play from Home: OK plays) */
     if (screens[SCR] && screens[SCR]->open) screens[SCR]->open(&it); else app_open_item(&it); }
 }

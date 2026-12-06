@@ -78,11 +78,29 @@ static inline void guard_conf(GuardConf *g) {
   g->why = strcmp(store_get("guardWhy", "true"), "false") != 0;
 }
 
-/* a guarded card the person asked to see (OK on it): kept by id, and it stays shown clear wherever that title comes —
-   the boards, its search result, its trailer. A hidden episode's reveal ends with its page; this one is a person's
-   choice about a title, so it stands for the running app */
-void guard_reveal(const char *id);                     /* shown clear from now (its blur fading off, 0.55 s) */
+/* a guarded card the person asked to see (OK on it): a PEEK. It shows clear while the person is on that card and inside
+   its page; leaving the card ends the peek and the picture is kept back again. A title that has been WATCHED is a
+   different thing altogether: it stays clear wherever it comes — the boards, its search result, its trailer — and that
+   is kept in the store, so it stands across restarts. Watching a title is the answer that outlives the moment. */
+void guard_reveal(const char *id, int peek);           /* shown clear from now (its blur fading off, 0.55 s); peek: until the person moves to another title */
 double guard_reveal_at(const char *id);                /* when it was shown clear, 0: never (so: still blurred) */
+double guard_hide_at(const char *id);                  /* when a peek ended: the picture goes softly back under the guard from this moment (0: never) */
+/* the peek is over: the person moved off that card. Only peeks end — a title that has been watched, or one they asked
+   for in some other way, keeps its picture. 1 when a peek ended (so a caller can say so once, not every frame) */
+int  guard_peek_end(const char *id);
+/* the title the focus is on now (NULL when nothing of the sort has it): a peek belongs to the card it was taken from,
+   so a focus that has moved on ends it. The boards say this every frame; a focus that has not moved does nothing. */
+void guard_peek_here(const char *id);
+/* a title is being watched (playback started) or has already been part watched (Continue Watching's own progress):
+   from now it stands clear of the guard on its own history, and the store keeps that. nm: its name, for Settings, may
+   be empty. Returns 1 when this is the first time this title was marked watched, 0 when it already was */
+int  guard_watch(const char *id, const char *nm);
+int  guard_watched(const char *id);                    /* this title has been watched: it keeps its picture, no peek needed */
+int  guard_watched_names(char *out, size_t cap);       /* their names, for Settings; how many there are */
+/* the boards' seed: Continue Watching already knows what this person has been watching. Once a page, its rows are
+   looked at and anything part watched (or marked watched) is taken as watched here too, so a title they have clearly
+   seen is not kept back on the very first card they meet. Only additions: a list is never trimmed by this */
+void guard_seed_watched(const ItemList *items);
 /* OK on a guarded card: 1 — the key stops there and the card is shown clear (its blur fading off, its eye going, as a
    hidden episode's still does); the next OK, and every later card of this title, opens it as any other. pg: the guide
    where the caller has it (NULL: the report already kept for this title, or weighed by its words and genres) */
@@ -100,12 +118,14 @@ int  guard_never(const char *id);                         /* this title kept out
 void guard_skip_set(const char *id, const char *name, int on); /* out of the guard, or back in it */
 int  guard_skip_names(char *out, size_t cap);
 
-/* "Start again": the person's two lists emptied — every title they showed clear (this run of the app keeps those) and
-   every one they kept out of the guard by hand (the store keeps those) — and every verdict weighed again. Nothing else
-   is touched: the strictness, the categories, the word packs, the blocked genres and the age rule are rules, not answers,
-   and they stay exactly as they are. guard_reset_counts asks how much there is to clear (either count may be NULL), so
-   the row can say it before it happens; guard_start_again clears it and returns how many titles were let go. */
-void guard_reset_counts(int *shownClear, int *keptOut);
+/* "Start again": the person's own lists emptied — every title they showed clear (this run of the app keeps those), every
+   one they have watched and so keep clear (the store keeps those), and every one they kept out of the guard by hand
+   (the store keeps those too) — and every verdict weighed again. Nothing else is touched: the strictness, the
+   categories, the word packs, the blocked genres and the age rule are rules, not answers, and they stay exactly as they
+   are. guard_reset_counts asks how much there is to clear (any count may be NULL), so the row can say it before it
+   happens: titles shown clear (which includes any peek still standing), titles watched, titles kept out.
+   guard_start_again clears it and returns how many titles were let go. */
+void guard_reset_counts(int *shownClear, int *watched, int *keptOut);
 int  guard_start_again(void);
 
 /* the content guard's packs, read once from the asset (assets/guard_themes.json), the built-in words
@@ -144,6 +164,7 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
 static inline int guard_quiet(const Item *it) {
   if (!it || !it->id[0]) return 0;
   GuardConf g; guard_conf(&g); if (!g.mode) return 0;
+  if (guard_watched(it->id)) return 0;                        /* they have watched it: its art is its own, not the guard's to keep */
   if (guard_reveal_at(it->id)) return 0;
   return guard_check(it, NULL, &g, NULL); }
 #endif

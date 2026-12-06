@@ -90,7 +90,12 @@ int spoil_guard(const Item *it, const char *src, float x, float y, float w, floa
   if (!it || !it->id[0]) return 0;
   const GuardConf *g = guard_rules(); if (!g->mode) return 0;
   int why = GUARD_W_NONE; if (!guard_check(it, NULL, g, &why)) return 0; /* the title is clear: nothing drawn over it */
-  double at = guard_reveal_at(it->id); float k = at ? (float)((app_now() - at) / 0.55) : 0; if (k < 0) k = 0; if (k > 1) k = 1;
+  /* shown clear a breath ago (its card's OK): the shade fades off over 0.55 s. Its peek over (the focus moved on): the
+     same 0.55 s backwards, the shade and the eye coming up from nothing rather than snapping back — measured from
+     guard_hide_at, the moment the guard took the card back (core/guard.h) */
+  double at = guard_reveal_at(it->id), hd = at ? 0 : guard_hide_at(it->id);
+  float k = at ? (float)((app_now() - at) / 0.55) : hd ? 1.0f - (float)((app_now() - hd) / 0.55) : 0;
+  if (k < 0) k = 0; if (k > 1) k = 1;
   if (k >= 1) return 0; float e = 1 - (1 - k) * (1 - k) * (1 - k), a = 1 - e; /* the spoilers' own fade-off, 0.55 s */
   if (spoil_blurable(src)) { gfx_opacity_push(a); spoil_picture(src, x, y, w, h, r); gfx_opacity_pop(); }
   gfx_opacity_push(a);

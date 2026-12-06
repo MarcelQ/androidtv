@@ -295,7 +295,7 @@ static void closing_row(Board *b, const KeptRow *kp, int nk, const char *title, 
   const KeptRow *k = kept_row(kp, nk, title); if (!k || !k->nwas) return; Row *z = row_add(b, title, wide, 0); if (!z) return;
   z->hidden = 0; z->closing = 1; z->closeAt = app_now(); z->hk = 1; z->round = round; row_ghosts(z, k, NULL); }
 static void board_special_row(Board *b, const KeptRow *kp, int nk, int which) {
-  if (which == 0) { ItemList cw; if (lib_cw_items(&cw) > 0) { Row *r = row_add(b, "Continue Watching", 1, 0); if (r) { r->items = cw; r->hidden = 0; } else itemlist_clear(&cw); } else { itemlist_clear(&cw); closing_row(b, kp, nk, "Continue Watching", 1, 0); } }
+  if (which == 0) { ItemList cw; if (lib_cw_items(&cw) > 0) { guard_seed_watched(&cw); /* the guard (core/guard.h): this row already knows what this person has been watching, so every title in it counts as watched and stands clear wherever else it comes — the answer is in before the first card of it is ever weighed */ Row *r = row_add(b, "Continue Watching", 1, 0); if (r) { r->items = cw; r->hidden = 0; } else itemlist_clear(&cw); } else { itemlist_clear(&cw); closing_row(b, kp, nk, "Continue Watching", 1, 0); } }
   else if (which == 1) { ItemList up; if (notify_upcoming(&up) > 0) { Row *r = row_add(b, "Upcoming episodes", 1, 0); if (r) { r->items = up; r->hidden = 0; } else itemlist_clear(&up); } else closing_row(b, kp, nk, "Upcoming episodes", 1, 0); } /* the library's series airing in the next two weeks */
   else { ItemList lv; memset(&lv, 0, sizeof lv); /* (Discover never asks live_band: cleared below either way) */ if (b->kind == 0 && live_band(&lv) > 0) { Row *r = row_add(b, "Live TV", 0, 0); if (r) { r->items = lv; r->hidden = 0; r->round = 1; } else itemlist_clear(&lv); } else { itemlist_clear(&lv); if (b->kind == 0) closing_row(b, kp, nk, "Live TV", 0, 1); } } /* a live addon installed: All channels, the pinned, a few more */
 }
@@ -1472,6 +1472,7 @@ static void board_tick(float dt) {
   for (int k = 0; k < 2; k++) { Board *bb = &boards[k]; double now = app_now(); for (int i = 0; i < bb->n; i++) { Row *r = &bb->rows[i]; if (r->retryAt > 0 && now >= r->retryAt && r->hasDef) { r->retryAt = 0; sb_catalog(&r->def, on_catalog, tok(bb, i)); } } } /* (rows that had no answer: asked again) */
   Board *b = cur(); if (!b) return; tween_tick(&FL.a, dt); if (FL.open && !filtOn(b)) filt_close(); if (b->kind == 1) filt_live(b);
   guard_ask_board(b); /* (the guard: guides asked for the cards in view; one that arrives weighs its title again, and in Hide takes its card away) */
+  { const Item *f = focused_of(b); guard_peek_here(f ? f->id : NULL); } /* (the guard's peek is the card's: the moment the focus moves to another title, the picture they asked to see goes softly back under the guard — "if I don't watch it and go to the next titles then it should rehide") */
   timer_tick(&b->fade, dt); nudge_tick(&b->nudge, dt);
   if (b->kind == 1) { int sp = spotOn(b), hs = b->heroSet && b->heroSpot;
     /* the rows lower and dim with the spotlight's face (it changes while the hero is invisible); its dots come with it */

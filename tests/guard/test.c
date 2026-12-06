@@ -14,7 +14,7 @@ static int fails;
    store and writes the list back: all of that stands in here — a clock the test moves by hand, and the keys as a person
    left them, in their own bytes because the guard writes its list into them */
 static double clk = 1000; double app_now(void); double app_now(void) { return clk; }
-static struct { char k[24], v[1024]; } svals[12]; static int nsval;
+static struct { char k[24], v[1024]; } svals[16]; static int nsval; /* (the guard writes two lists of its own into the store: the titles kept out, and the titles kept clear by having been watched) */
 const char *store_get(const char *key, const char *def);
 const char *store_get(const char *key, const char *def) {
   for (int i = 0; i < nsval; i++) if (!strcmp(svals[i].k, key)) return svals[i].v;
@@ -360,6 +360,50 @@ int main(void) {
     sset("guardMode", "hide");
     CHECK(guard_quiet(&plain) == 1 && guard_reveal_at(plain.id) == 0); }         /* ...and on again, as the person left it (its cards: hide takes them, blur hides them) */
 
+  /* --- a peek, and what outlives it (their ask, 2026-12-06: "Clicking ok on it unhides it but if I don't watch it and go
+     to the next titles then it should rehide. Only if it's watched then it should stay unhidden."). OK is a look taken at
+     one card; the boards say which card the focus is on (guard_peek_here), and a focus that has moved on ends the look.
+     What makes a title stand clear for good is that it has been WATCHED: guardClear, in the store, its own list. --- */
+  sset("guardMode", "blur"); sset("guardLevel", "balanced");
+  { Item it = mkid("tt5575226", "The Wishing Grave", "a demon, a possession and a rite", "Horror");
+    Item nx = mkid("tt3205016", "Salem Rites", "the town's witches and a devil", "Horror");
+    GuardConf b = cf(1, 1);
+    CHECK(verdict(&it, NULL, &b) == 1);                                      /* guarded: its card keeps the picture back */
+    CHECK(guard_ask_open(&it, NULL) == 1);                                   /* OK: the key stops there, and it is shown clear */
+    CHECK(guard_reveal_at(it.id) > 0 && guard_hide_at(it.id) == 0);           /* a look, not yet given back */
+    guard_peek_here(it.id);                                                 /* the boards, saying the focus has not moved */
+    CHECK(guard_reveal_at(it.id) > 0 && guard_quiet(&it) == 0);               /* the look holds while they are on it */
+    guard_peek_here(nx.id);                                                 /* and now the focus is on the next title */
+    CHECK(guard_reveal_at(it.id) == 0 && guard_hide_at(it.id) > 0);           /* its picture goes back under the guard, over the same 0.55 s */
+    clk += 1; CHECK(guard_quiet(&it) == 1);                                   /* so the card, its words and its trailer are kept back again */
+    CHECK(guard_ask_open(&it, NULL) == 1);                                    /* OK on it once more is another look, as it was the first time */
+    /* now they watch it: that is the answer that outlives the moment */
+    CHECK(guard_watch(it.id, "The Wishing Grave") == 1);                      /* playback started (core/app.c says so, whatever screen it started from) */
+    CHECK(guard_watch(it.id, "The Wishing Grave") == 0);                      /* said twice: nothing new is written, nothing new is logged */
+    clk += 1;
+    CHECK(guard_watched(it.id) == 1 && guard_watched("imdb:tt5575226") == 1);  /* one title, however its card is named */
+    CHECK(guard_reveal_at(it.id) == 0);                                        /* its peek was let go: being watched is the better answer, and the draw does not need a reveal standing to keep the card clear */
+    CHECK(guard_ask_open(&it, NULL) == 0);                                     /* OK opens it at once: there is nothing left to show first */
+    CHECK(guard_quiet(&it) == 0);                                              /* and it stands clear with no peek standing at all */
+    CHECK(guard_watched(nx.id) == 0);                                           /* another title is untouched by any of this */
+    char sv[400]; snprintf(sv, sizeof sv, "%s", store_get("guardClear", ""));   /* written where it is kept, with its name for Settings */
+    CHECK(strstr(sv, "tt5575226|The Wishing Grave") != 0);
+    char wn[400]; CHECK(guard_watched_names(wn, sizeof wn) >= 1 && strstr(wn, "The Wishing Grave")); }
+  /* --- watched from the library alone, before its card is ever met: Continue Watching already knows what this person has
+     been watching, so its answer seeds the guard's own list (board.c's row build, guard_seed_watched) --- */
+  { Item arr[3], *l = arr; ItemList ls; memset(&ls, 0, sizeof ls); ls.items = l; ls.n = 3;
+    l[0] = mkid("tt1111111", "Part Watched", "a demon, a possession and a rite", "Horror"); l[0].progress = 0.3f;
+    l[1] = mkid("tt2222222", "Never Watched", "a demon, a possession and a rite", "Horror");
+    l[2] = mkid("tt3333333", "Already Watched", "a demon, a possession and a rite", "Horror"); l[2].cw = 1;
+    guard_seed_watched(&ls); clk += 1;
+    CHECK(guard_watched(l[0].id) && !guard_watched(l[1].id) && guard_watched(l[2].id));
+    GuardConf b = cf(2, 2);
+    CHECK(guard_check(&l[0], NULL, &b, NULL) == 0);                    /* its card in a catalog row stands clear, because they have been into it */
+    CHECK(guard_check(&l[1], NULL, &b, NULL) == 1);                    /* its twin, never watched, is kept back by the same words */
+    clk += 1; guard_watch(l[1].id, "Never Watched"); clk += 1;
+    CHECK(guard_watched(l[1].id) == 1);
+    char wn[900]; CHECK(guard_watched_names(wn, sizeof wn) >= 4 && strstr(wn, "Part Watched") && strstr(wn, "Never Watched")); }
+
   /* --- a report that arrives while its card stands: the guard keeps it and weighs the card again with it. (This is what
      the boards used to get wrong: the drawer weighs a card every frame with nothing in hand, and the verdict made
     before the report came stood for the rest of the run, so a title with a severe report stayed clear) --- */
@@ -432,29 +476,39 @@ int main(void) {
     CHECK(guard_check(&it2, &two, &g, NULL) == 1);
     CHECK(guard_reasons(&it2, &two, &g, why, 8) == 0); g.why = 1;
     Item it3 = mk("Heat Week III", "Two crews race their trucks through the city.", "Drama");
-    CHECK(guard_check(&it3, &two, &g, NULL) == 1); guard_reveal(it3.id);    /* asked to see this one: its art is back, so nothing needs explaining */
+    CHECK(guard_check(&it3, &two, &g, NULL) == 1); guard_reveal(it3.id, 1);    /* asked to see this one: its art is back, so nothing needs explaining */
     CHECK(guard_reasons(&it3, &two, &g, why, 8) == 0); }
-  /* --- start again: the person's own two lists emptied, every rule left where it was (core/guard.c's
-         guard_start_again, Settings > General > Content guard's row). The tables are the running app's, so what the
-         tests above left in them is counted too: the counts are read before and after, not hard-coded. --- */
+  /* --- start again: the person's own lists emptied — what they showed clear, what they watched, what they kept out — and
+         every rule left exactly where it was (core/guard.c's guard_start_again, Settings > General > Content guard's row).
+         The tables are the running app's, so what the tests above left in them is counted too: the counts are read before
+         and after, not hard-coded. --- */
   { ParGuide sev = pgsevere(PG_VIOLENCE, PG_SEVERE);
     GuardConf g = cf(1, 0);
-    int bsc = 0, bko = 0; guard_reset_counts(&bsc, &bko);
+    char lvl0[64], md0[64], th0[64]; snprintf(lvl0, sizeof lvl0, "%s", store_get("guardLevel", "?"));
+    snprintf(md0, sizeof md0, "%s", store_get("guardMode", "?")); snprintf(th0, sizeof th0, "%s", store_get("guardThemes", "?"));
+    int bsc = 0, bw = 0, bko = 0; guard_reset_counts(&bsc, &bw, &bko);
     Item out1 = mk("Red Circuit", "Two crews race their trucks through the city.", "Drama");
     CHECK(verdict(&out1, &sev, &g) == 1);
     guard_skip_set(out1.id, "Red Circuit", 1);
     CHECK(verdict(&out1, &sev, &g) == 0);                                   /* kept out by hand: no card of it is ever kept back */
     Item clear1 = mk("Blue Rally", "Two crews race their trucks through the city.", "Drama");
-    CHECK(guard_check(&clear1, &sev, &g, NULL) == 1); guard_reveal(clear1.id);
+    CHECK(guard_check(&clear1, &sev, &g, NULL) == 1); guard_reveal(clear1.id, 1);
     CHECK(guard_reveal_at(clear1.id) != 0);                                 /* shown clear: its card draws its picture again */
-    int sc = -1, ko = -1; guard_reset_counts(&sc, &ko);
-    CHECK(sc == bsc + 1 && ko == bko + 1);                                  /* its row says, before anyone presses it, what pressing it clears */
-    CHECK(guard_start_again() == sc + ko);                                  /* both lists let go */
-    guard_reset_counts(&sc, &ko); CHECK(sc == 0 && ko == 0);
+    Item seen = mk("Green Convoy", "Two crews race their trucks through the city.", "Drama");
+    CHECK(verdict(&seen, &sev, &g) == 1);                                   /* guarded, like the others, until it is watched */
+    clk += 1; guard_watch(seen.id, "Green Convoy"); clk += 1;
+    CHECK(verdict(&seen, &sev, &g) == 0 && guard_watched(seen.id));           /* watched: its cards stand clear of their own right */
+    int sc = -1, w = -1, ko = -1; guard_reset_counts(&sc, &w, &ko);
+    CHECK(sc == bsc + 1 && w == bw + 1 && ko == bko + 1);                   /* its row says, before anyone presses it, what pressing it clears */
+    CHECK(guard_start_again() == sc + w + ko);                              /* all three lists let go */
+    guard_reset_counts(&sc, &w, &ko); CHECK(sc == 0 && w == 0 && ko == 0);
     CHECK(verdict(&out1, &sev, &g) == 1);                                   /* back inside the guard: the rules speak for it again */
     CHECK(guard_reveal_at(clear1.id) == 0);                                 /* its shown clear is gone: the card keeps its picture back */
     CHECK(guard_check(&clear1, &sev, &g, NULL) == 1);
-    CHECK(!strcmp(store_get("guardSkip", "?"), ""));                        /* the store's own list emptied, and nothing else in the store moved: the rules are not part of a reset */
+    CHECK(verdict(&seen, &sev, &g) == 1);                                   /* the watched title is under the guard again: which is what the row is for */
+    CHECK(!strcmp(store_get("guardSkip", "?"), "") && !strcmp(store_get("guardClear", "?"), "")); /* both its lists emptied where they are kept */
+    CHECK(!strcmp(store_get("guardLevel", "?"), lvl0) && !strcmp(store_get("guardMode", "?"), md0)
+        && !strcmp(store_get("guardThemes", "?"), th0));                    /* and no rule moved: strictness, mode and packs are left as the person left them */
     CHECK(guard_start_again() == 0); }                                      /* pressed again: nothing left to clear, and nothing to say about it */
   printf("guard: ok\n");
   printf("%d failure(s)\n", fails);

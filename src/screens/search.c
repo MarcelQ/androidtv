@@ -295,6 +295,9 @@ static int key(int k) {
     else if (k == K_BACK) { S.zone = 0; return 1; }
     if (z0 == S.zone && ri0 == S.ri) nudge_start(&S.nudge, k);
   }
+  /* the guard's peek belongs to the card it was taken from (core/guard.h): in these results, moving to the next title —
+     or off them to the keyboard and the suggestions — puts the picture back under the guard, as it does on Home */
+  guard_peek_here(S.zone == 2 && S.ri >= 0 && S.ri < S.items.n ? S.items.items[S.ri].id : NULL);
   return 1;
 }
 static void key_rect(int ki, float *x, float *y, float *w) {

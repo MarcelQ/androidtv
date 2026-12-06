@@ -481,10 +481,78 @@ void guard_skip_set(const char *id, const char *name, int on) { /* this title ou
   if (!on) gr_forget(id); /* back into the guard: what it was shown clear once does not keep it clear now */
   memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* every verdict is made again: one title left the guard, another came back */
 
+/* ---- the titles kept CLEAR because this person has WATCHED them (their ask, 2026-12-06: "Only if it's watched then it
+   should stay unhidden"). A guard that keeps back the picture of a title they have already sat through is not protecting
+   them from anything — it is hiding their own viewing, and it makes a title they chose look like one they should avoid.
+   Two ways in: a stream actually starting (core/app.c says so as it hands it to the player), and Continue Watching,
+   which already knows what this person has been watching and says so before a card of it is ever drawn.
+   Kept in the store, guardClear, in the same shape as guardSkip ("imdb:tt..|Name" apart on commas), so it comes back
+   with the account; the guard's "Start again" row lets it go. This is NOT the same as a title kept OUT by hand: that
+   one is a rule the person wrote about a title, this one is a fact about what they have seen. ---- */
+#define GCW_N 64
+#define GCW_CAP (GCW_N * (SB_ID + 82))   /* its own worst case, so the compiler can see the list always fits the buffer it is written into: an id, its name and their marks, 210 bytes at most an entry */
+static Gs GCW[GCW_N]; static int GCWn; static char GCWR[GCW_CAP]; static double gcwAt;
+static void gcw_sync(void) { /* the store's list, read again at most twice a second (the drawer asks every frame) */
+  if (gcwAt && app_now() - gcwAt < 0.5) return;
+  gcwAt = app_now();
+  const char *s = store_get("guardClear", ""); if (!strcmp(s, GCWR)) return;
+  snprintf(GCWR, sizeof GCWR, "%s", s); GCWn = 0;
+  const char *p = s;
+  while (*p && GCWn < GCW_N) {
+    while (*p == ' ' || *p == ',') p++;
+    if (!*p) break;
+    const char *e = strchr(p, ','), *end = e ? e : p + strlen(p), *bar = NULL;
+    for (const char *q = p; q < end; q++) if (*q == '|') { bar = q; break; }
+    size_t idn = (size_t)((bar ? bar : end) - p);
+    if (idn && idn < sizeof GCW[0].id) { snprintf(GCW[GCWn].id, sizeof GCW[GCWn].id, "%.*s", (int)idn, p); GCW[GCWn].nm[0] = 0;
+      if (bar) { size_t nn = (size_t)(end - bar - 1); if (nn >= sizeof GCW[0].nm) nn = sizeof GCW[0].nm - 1; memcpy(GCW[GCWn].nm, bar + 1, nn); GCW[GCWn].nm[nn] = 0; }
+      GCWn++; }
+    p = e ? e + 1 : end; } }
+static int gcw_find(const char *id) { /* its place in the list, -1 when it is not in it (a card and its page: one title) */
+  for (int i = 0; i < GCWn; i++) if (!strcmp(GCW[i].id, id)) return i;
+  char tt[16]; if (!guard_tt(id, tt, sizeof tt)) return -1;
+  for (int i = 0; i < GCWn; i++) { char o[16]; if (guard_tt(GCW[i].id, o, sizeof o) && !strcmp(o, tt)) return i; }
+  return -1; }
+static int gcw_into(char *out, size_t cap) { /* the store's own shape made again: "imdb:tt..|Name" apart on commas. A name
+                                may still be empty for a title learned from playback alone; Settings falls back to its id then */
+  out[0] = 0;
+  for (int i = 0; i < GCWn; i++) { size_t l = strlen(out); char nm[80]; snprintf(nm, sizeof nm, "%s%s", GCW[i].nm[0] ? "|" : "", GCW[i].nm);
+    if (l + strlen(GCW[i].id) + strlen(nm) + 2 > cap) break;
+    snprintf(out + l, cap - l, "%s%s%s", l ? "," : "", GCW[i].id, nm); }
+  return GCWn; }
+static void gcw_save(void) { static char out[GCW_CAP]; gcw_into(out, sizeof out); /* (its own buffer, big enough for every title the list can hold: the app is single-threaded, as it is for the kept-out list's copy) */
+  snprintf(GCWR, sizeof GCWR, "%s", out); store_set("guardClear", out); } /* (the store's words taken as they were just written, so the next reading of them is not taken as somebody else's change) */
+int guard_watched(const char *id) { if (!id || !*id) return 0; gcw_sync(); return gcw_find(id) >= 0; }
+int guard_watch(const char *id, const char *nm) {
+  if (!id || !*id) return 0;
+  gcw_sync();
+  int i = gcw_find(id);
+  if (i >= 0) { if (nm && *nm && !GCW[i].nm[0]) { snprintf(GCW[i].nm, sizeof GCW[i].nm, "%s", nm); gcw_save(); } return 0; } /* already watched: never said twice */
+  if (GCWn >= GCW_N) return 0; /* (a long library: the list holds the first ones met, and the guard's work is the cards on screen) */
+  snprintf(GCW[GCWn].id, sizeof GCW[GCWn].id, "%s", id); snprintf(GCW[GCWn].nm, sizeof GCW[GCWn].nm, "%s", nm ? nm : ""); GCWn++;
+  gcw_save();
+  gr_forget(id);                                  /* its peek is done with: being watched is a better answer than that */
+  memset(GC, 0, sizeof GC); GCn = GCpos = 0;      /* and every verdict is made again, this title now standing clear */
+  fprintf(stderr, "[guard] %s — clear: watched, so it stands clear wherever it comes\n", id);
+  return 1; }
+int guard_watched_names(char *out, size_t cap) { /* their names, for Settings: how many, those without room counted too */
+  gcw_sync(); out[0] = 0;
+  for (int i = 0; i < GCWn; i++) { const char *nm = GCW[i].nm[0] ? GCW[i].nm : GCW[i].id; size_t l = strlen(out);
+    if (l + strlen(nm) + 3 > cap) break;
+    snprintf(out + l, cap - l, "%s%s", l ? ", " : "", nm); }
+  return GCWn; }
+void guard_seed_watched(const ItemList *items) { /* Continue Watching's own answer taken as watched: a title they have
+                                                    plainly sat into is not one the guard should be keeping back */
+  if (!items) return;
+  for (int i = 0; i < items->n; i++) { const Item *it = &items->items[i];
+    if (!it->id[0]) continue;
+    if (it->cw || it->progress > 0.001f) guard_watch(it->id, it->name); } }
+
 int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *why) {
   if (why) *why = GUARD_W_NONE;
   if (!it || !it->id[0] || !cf || !cf->mode) return 0;
   if (guard_never(it->id)) return 0; /* the person keeps this one out of it: no card of it is ever blurred or taken away */
+  if (guard_watched(it->id)) return 0; /* they have watched it: keeping its picture back would hide their own viewing, not protect them */
   if (!pg) pg = guard_pg_have(it->id); /* the report the app already has for it: the drawer asks with nothing in hand */
   const char *gn = cf->genres ? cf->genres : ""; /* (the blocked genres are compared, never copied: a card weighed many times a frame) */
   if (have && (cur.mode != cf->mode || cur.level != cf->level || cur.cats != cf->cats || cur.gs != gsGen ||
@@ -551,59 +619,104 @@ int guard_reasons(const Item *it, const ParGuide *pg, const GuardConf *cf, int *
   return e->nwhy;
 }
 
-/* ---- shown clear on request (OK on a guarded card): by id, for the running app. Its blur fades off over 0.55 s,
-   the same breath a hidden episode's still takes (ui/spoil.c draws it) ---- */
+/* ---- shown clear on request (OK on a guarded card): by id, for the running app. Its blur fades off over 0.55 s, the
+   same breath a hidden episode's still takes (ui/spoil.c draws it). Two kinds, and the person's own words say why they
+   must differ: "Clicking ok on it unhides it but if I don't watch it and go to the next titles then it should rehide.
+   Only if it's watched then it should stay unhidden."
+   A PEEK (peek 1) is a look taken at a card: it stands while that card is the one under the focus, and ends when the
+   person moves to another title — the picture then goes softly back under the guard over the same 0.55 s it came off.
+   A title they have WATCHED (guardClear, below) is a different thing: no peek logic touches it.
+   at: when it was shown clear, 0 once a peek ended (so the card reads as guarded again). hd: when a peek ended — the
+   draw fades the shade back in from that moment, so a card never snaps back to blurred in one frame. ---- */
 #define GR_N 128
-static struct { char id[SB_ID]; double at; } GR[GR_N]; static int GRn, GRpos;
+static struct { char id[SB_ID]; double at, hd; int pk; } GR[GR_N]; static int GRn, GRpos;
+static char GPK[SB_ID];                              /* the title a peek is standing on, empty when none is (one at a time: only one card has the focus) */
 
-void guard_reveal(const char *id) {
+static int gr_same(const char *a, const char *b) {   /* one title, however its card is named ("imdb:tt..", "tt..:3:5") */
+  if (!strcmp(a, b)) return 1;
+  char x[16], y[16]; return guard_tt(a, x, sizeof x) && guard_tt(b, y, sizeof y) && !strcmp(x, y); }
+
+void guard_reveal(const char *id, int peek) {
   if (!id || !*id) return;
-  for (int i = 0; i < GRn; i++) if (!strcmp(GR[i].id, id)) { GR[i].at = app_now(); return; }
-  int k = GRn < GR_N ? GRn++ : GRpos; GRpos = (GRpos + 1) % GR_N;
-  snprintf(GR[k].id, sizeof GR[k].id, "%s", id); GR[k].at = app_now(); }
+  int i; for (i = 0; i < GRn; i++) if (GR[i].id[0] && gr_same(GR[i].id, id)) break;
+  if (i >= GRn) { if (GRn < GR_N) { i = GRn++; } else { i = GRpos; GRpos = (GRpos + 1) % GR_N; }
+    snprintf(GR[i].id, sizeof GR[i].id, "%s", id); }
+  GR[i].at = app_now(); GR[i].hd = 0; GR[i].pk = peek;
+  if (peek) snprintf(GPK, sizeof GPK, "%s", id); }
 
 double guard_reveal_at(const char *id) {
   if (!id) return 0;
-  for (int i = 0; i < GRn; i++) if (!strcmp(GR[i].id, id)) return GR[i].at;
+  for (int i = 0; i < GRn; i++) if (GR[i].id[0] && gr_same(GR[i].id, id)) return GR[i].at;
   return 0; }
+double guard_hide_at(const char *id) {
+  if (!id) return 0;
+  for (int i = 0; i < GRn; i++) if (GR[i].id[0] && gr_same(GR[i].id, id)) return GR[i].hd;
+  return 0; }
+
+/* the peek is over: this title's card is put back under the guard. Only a peek ends — a watched title's clear, and a
+   clear asked for in any other way, is not this function's to take away. */
+int guard_peek_end(const char *id) {
+  if (!id || !*id) return 0;
+  int ended = 0;
+  for (int i = 0; i < GRn; i++) if (GR[i].id[0] && GR[i].pk && gr_same(GR[i].id, id)) {
+    GR[i].at = 0; GR[i].hd = app_now(); GR[i].pk = 0; ended = 1; }
+  if (GPK[0] && gr_same(GPK, id)) GPK[0] = 0;
+  if (ended) fprintf(stderr, "[guard] %s — peeked from its card, then moved on: re-hidden\n", id);
+  return ended; }
+
+/* the card the focus is on now (NULL when nothing of the sort has it): the guard's peek belongs to one title, so a
+   focus that has moved on ends it. Called from the boards each frame, cheap: a focus that has not moved does nothing.
+   The peeked title's own page is not a new focus (the boards stop drawing while it is open), so the look a person took
+   holds while they are in it — which is what they asked for: it re-hides when they go to the next titles. */
+void guard_peek_here(const char *id) {
+  if (!GPK[0]) return;
+  if (id && gr_same(GPK, id)) return;
+  char was[SB_ID]; snprintf(was, sizeof was, "%s", GPK); /* (its own copy: ending the peek is what clears the remembered title, and the log still has to say which one it was) */
+  guard_peek_end(was); }
 
 /* one title's "shown clear" let go (it came back into the guard): its card keeps the picture back again */
 static void gr_forget(const char *id) {
   if (!id || !*id) return;
-  char me[16], other[16]; int has = guard_tt(id, me, sizeof me);
-  for (int i = 0; i < GRn; i++) if (GR[i].id[0] && (!strcmp(GR[i].id, id) || (has && guard_tt(GR[i].id, other, sizeof other) && !strcmp(me, other)))) { GR[i].id[0] = 0; GR[i].at = 0; } }
+  for (int i = 0; i < GRn; i++) if (GR[i].id[0] && gr_same(GR[i].id, id)) { GR[i].id[0] = 0; GR[i].at = GR[i].hd = 0; GR[i].pk = 0; }
+  if (GPK[0] && gr_same(GPK, id)) GPK[0] = 0; }
 
 /* OK on a guarded card: the key stops there and the card is shown clear, as a hidden episode's still is on its page.
-   What guarded it is logged, for this is where the person says they want the title after all */
+   What guarded it is logged, for this is where the person says they want the title after all — and it is logged as a
+   peek, because that is what it is: the next OK opens it, but moving off the card puts its picture back under the guard
+   (guard_peek_here, above), while watching it keeps it clear by its own right (guardClear, below) */
 int guard_ask_open(const Item *it, const ParGuide *pg) {
   if (!it || !it->id[0]) return 0;
   GuardConf g; guard_conf(&g); if (!g.mode) return 0;
+  if (guard_watched(it->id)) return 0;
   if (guard_reveal_at(it->id)) return 0;
   int w = GUARD_W_NONE; if (!guard_check(it, pg, &g, &w)) return 0;
-  guard_reveal(it->id);
-  fprintf(stderr, "[guard] %s — %s — shown clear: it opens as any other\n", it->id, w == GUARD_W_NONE ? "the rules" : guard_why_name(w));
+  guard_reveal(it->id, 1);
+  fprintf(stderr, "[guard] %s — %s — peeked: it opens as any other while you are on it\n", it->id, w == GUARD_W_NONE ? "the rules" : guard_why_name(w));
   return 1; }
 
-/* ---- start again: the person's own two lists, empty again ----
+/* ---- start again: the person's own lists, empty again ----
    A guard that has been running for a while collects a person's answers: every card they pressed through to see clearly,
-   and every title they kept out of it from that title's own menu. Those two lists are theirs, not the guard's, and they
-   are the only thing this clears — the strictness, the categories, the word packs, the genres and the age rule are
-   written by their hand somewhere else and are not touched here. Afterwards the guard says what it said the day it was
-   switched on: every title's picture is kept back again by the rules alone, and every verdict is weighed again with
-   nothing set aside. Shown-clear lives in this run of the app (a card pressed through is a thing you did on this sofa);
-   kept-out is kept in the store and comes back with the account, which is exactly why the row is worth having. */
+   every title they have watched and so keep clear of their own right, and every title they kept out of it from that
+   title's own menu. Those lists are theirs, not the guard's, and they are the only thing this clears — the strictness,
+   the categories, the word packs, the genres and the age rule are written by their hand somewhere else and are not
+   touched here. Afterwards the guard says what it said the day it was switched on: every title's picture is kept back
+   again by the rules alone, and every verdict is weighed again with nothing set aside. Shown-clear lives in this run of
+   the app (a card pressed through is a thing you did on this sofa); watched and kept-out are kept in the store and come
+   back with the account, which is exactly why the row is worth having. */
 static int gr_count(void) { int n = 0; for (int i = 0; i < GRn; i++) if (GR[i].id[0]) n++; return n; }
 
-void guard_reset_counts(int *shownClear, int *keptOut) { /* what the row is about to clear, so it can say so first */
-  gs_sync();
+void guard_reset_counts(int *shownClear, int *watched, int *keptOut) { /* what the row is about to clear, so it can say so first */
+  gs_sync(); gcw_sync();
   if (shownClear) *shownClear = gr_count();
+  if (watched) *watched = GCWn;
   if (keptOut) *keptOut = GSn; }
 
 int guard_start_again(void) {
-  gs_sync();
-  int shown = gr_count(), kept = GSn;
+  gs_sync(); gcw_sync();
+  int shown = gr_count(), watched = GCWn, kept = GSn;
   memset(GR, 0, sizeof GR); GRn = GRpos = 0;                          /* every card pressed through, pressed through no longer */
   GSn = 0; gsAt = 0; GSR[0] = 0; store_set("guardSkip", ""); gsGen++; /* every title kept out by hand is back inside the guard */
+  GCWn = 0; gcwAt = 0; GCWR[0] = 0; store_set("guardClear", "");      /* and every title watched clear of its history is back under it */
   memset(GC, 0, sizeof GC); GCn = GCpos = 0;                          /* and every verdict is made again, with nothing set aside */
-  fprintf(stderr, "[guard] start again: %d shown clear and %d kept out let go; its rules are untouched\n", shown, kept);
-  return shown + kept; }
+  fprintf(stderr, "[guard] start again: %d shown clear, %d watched and %d kept out let go; its rules are untouched\n", shown, watched, kept);
+  return shown + watched + kept; }
