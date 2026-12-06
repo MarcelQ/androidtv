@@ -28,11 +28,25 @@ static volatile int profN; /* the profiler is the TV's */
 #else
 #include <ucontext.h>
 #include <time.h>
-#if defined(__aarch64__) /* Android TV's 64-bit boxes: the same registers under their arm64 names */
-#define arm_pc pc
-#define arm_lr regs[30]
-#define arm_fp regs[29]
-#define arm_sp sp
+/* the signal frame's registers, per architecture: arm64 names them one way, arm32 another, x86_64 (the emulator's
+   ABI from 2026-12-06) keeps them in gregs by register number — and x86_64 has no link register, so "lr" is the
+   nearest return address, at the top of the stack. These fields exist for offline resolving of crash and profile
+   logs, and that reading answers what they are asked; pc itself is never approximated */
+#if defined(__aarch64__)   /* Android TV's 64-bit boxes */
+#define UC_PC(u) ((u)->uc_mcontext.pc)
+#define UC_LR(u) ((u)->uc_mcontext.regs[30])
+#define UC_FP(u) ((u)->uc_mcontext.regs[29])
+#define UC_SP(u) ((u)->uc_mcontext.sp)
+#elif defined(__x86_64__)
+#define UC_PC(u) ((u)->uc_mcontext.gregs[REG_RIP])
+#define UC_LR(u) (*(const unsigned long *)(void *)(u)->uc_mcontext.gregs[REG_RSP])
+#define UC_FP(u) ((u)->uc_mcontext.gregs[REG_RBP])   /* the chain under -fno-omit-frame-pointer sits the same way: [fp] = the previous fp, [fp + 1] = its return address */
+#define UC_SP(u) ((u)->uc_mcontext.gregs[REG_RSP])
+#else                      /* arm32: the webos boxes and the 32-bit TVs, names the headers already give */
+#define UC_PC(u) ((u)->uc_mcontext.arm_pc)
+#define UC_LR(u) ((u)->uc_mcontext.arm_lr)
+#define UC_FP(u) ((u)->uc_mcontext.arm_fp)
+#define UC_SP(u) ((u)->uc_mcontext.arm_sp)
 #endif
 /* a crash on the TV: the fault address, the program counter and the link register plus where the binary is
    mapped, enough to resolve the place from the unstripped build (build/webos/stremioorigin.dbg) */
@@ -43,9 +57,9 @@ static volatile int profN; /* the profiler is the TV's */
 static unsigned long profPc[PROF_N], profLr[PROF_N], profUp[PROF_N][3]; static volatile int profN; static unsigned long profBase; static unsigned long stackLo, stackHi;
 #include <sys/syscall.h>
 static long profTid; /* SB_PROF=main: only the drawing thread's samples */
-static void on_prof(int sig, siginfo_t *si, void *uc) { (void)sig; (void)si; if (profTid && syscall(SYS_gettid) != profTid) return; ucontext_t *u = uc; int n = profN; if (n < PROF_N) { profPc[n] = u->uc_mcontext.arm_pc; profLr[n] = u->uc_mcontext.arm_lr;
+static void on_prof(int sig, siginfo_t *si, void *uc) { (void)sig; (void)si; if (profTid && syscall(SYS_gettid) != profTid) return; ucontext_t *u = uc; int n = profN; if (n < PROF_N) { profPc[n] = UC_PC(u); profLr[n] = UC_LR(u);
     /* three callers up the frame-pointer chain (a build with SB_FP=1: [fp] = the caller's fp, [fp + 4] = its return address) */
-    unsigned long fp = u->uc_mcontext.arm_fp; for (int k = 0; k < 3; k++) { if (fp < stackLo || fp + 8 > stackHi || (fp & 3)) { profUp[n][k] = 0; fp = 0; continue; } profUp[n][k] = ((unsigned long *)fp)[1]; fp = ((unsigned long *)fp)[0]; }
+    unsigned long fp = UC_FP(u); for (int k = 0; k < 3; k++) { if (fp < stackLo || fp + 8 > stackHi || (fp & 3)) { profUp[n][k] = 0; fp = 0; continue; } profUp[n][k] = ((unsigned long *)fp)[1]; fp = ((unsigned long *)fp)[0]; }
     profN = n + 1; } }
 static void prof_maps(void) { FILE *m = fopen("/proc/self/maps", "r"); if (!m) return; char l[300]; while (fgets(l, sizeof l, m)) if (strstr(l, "r-xp") && strchr(l, '/')) fprintf(stderr, "[maps] %s", l); fclose(m); }
 /* the hottest 64-byte buckets, and for the hottest one the callers (link register) in our own binary */
@@ -77,7 +91,7 @@ static void prof_start(void) {
   struct itimerval it = { { 0, 2000 }, { 0, 2000 } }; setitimer(ITIMER_PROF, &it, NULL);
 }
 static void on_crash(int sig, siginfo_t *si, void *uc) {
-  ucontext_t *u = uc; char b[512]; int n = snprintf(b, sizeof b, "[crash] signal %d addr %p pc %p lr %p sp %p\n", sig, si ? si->si_addr : NULL, (void *)u->uc_mcontext.arm_pc, (void *)u->uc_mcontext.arm_lr, (void *)u->uc_mcontext.arm_sp);
+  ucontext_t *u = uc; char b[512]; int n = snprintf(b, sizeof b, "[crash] signal %d addr %p pc %p lr %p sp %p\n", sig, si ? si->si_addr : NULL, (void *)UC_PC(u), (void *)UC_LR(u), (void *)UC_SP(u));
   if (write(2, b, n) < 0) {}
 #ifdef SB_ANDROIDTV
   FILE *m = fopen("/proc/self/maps", "r"); if (m) { char l[300]; while (fgets(l, sizeof l, m)) if (strstr(l, "r-xp") && strstr(l, ".so") && strstr(l, "stremioorigin")) fputs(l, stderr); fclose(m); } /* (the app's code only: where each library sits, for the pc above) */

@@ -24,12 +24,16 @@
 #include <dlfcn.h>
 #include <setjmp.h>
 #include <stdint.h>
-#if (defined(__arm__) || defined(__aarch64__)) && defined(__linux__)
+#if (defined(__arm__) || defined(__aarch64__) || defined(__x86_64__)) && defined(__linux__)
 #include <ucontext.h>
 #if defined(__aarch64__) /* 64-bit Android TV boxes: the same registers under their arm64 names */
 #define CR_PC(u) (u)->uc_mcontext.pc
 #define CR_LR(u) (u)->uc_mcontext.regs[30]
 #define CR_SP(u) (u)->uc_mcontext.sp
+#elif defined(__x86_64__) /* the emulator's ABI: Bionic numbers its registers in gregs, and has no link register — the nearest return address, at the top of the stack, stands in for lr (a candidate address for the stack scan, exactly what lr is weighed against here) */
+#define CR_PC(u) (u)->uc_mcontext.gregs[REG_RIP]
+#define CR_LR(u) (*(const unsigned long *)(void *)(u)->uc_mcontext.gregs[REG_RSP])
+#define CR_SP(u) (u)->uc_mcontext.gregs[REG_RSP]
 #else
 #define CR_PC(u) (u)->uc_mcontext.arm_pc
 #define CR_LR(u) (u)->uc_mcontext.arm_lr

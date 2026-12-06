@@ -5,6 +5,7 @@
 #   tools/build.sh webos          -> build/webos/stremioorigin      (LG webOS, ARMv7, SDL2 + GLES2)
 #   tools/build.sh atv-arm64      -> build/atv-arm64-v8a/libmain.so     (Android TV, 64-bit; tools/androidtv/apk.sh packs it)
 #   tools/build.sh atv-armv7      -> build/atv-armeabi-v7a/libmain.so   (Android TV, 32-bit boxes)
+#   tools/build.sh atv-x86_64     -> build/atv-x86_64/libmain.so        (Android TV on an emulator: x86_64)
 #   tools/build.sh mac --run      -> build and start it
 # Third-party code (FreeType, HarfBuzz, FriBidi, cJSON, stb) is compiled once per target into
 # build/<target>/tp/libtp.a and reused until `--clean-tp`.
@@ -33,14 +34,15 @@ case "$TARGET" in
     TFLAGS="-DSB_WEBOS=1 -D_FILE_OFFSET_BITS=64 -idirafter $SDK/usr/include"   # after the compiler's own libc headers: the SDK's old glibc headers must not mix with them
     LIBS="$SDK/usr/lib/libSDL2.so $SDK/usr/lib/libGLESv2.so $SDK/usr/lib/libz.so -ldl -lpthread -lm"
     PLAT=webos ;;
-  atv-arm64|atv-armv7)   # Android TV: the NDK's clang, SDL2 and curl from tools/androidtv/build-deps.sh, API 21 and up
-    case "$TARGET" in atv-arm64) ABI=arm64-v8a; TRIPLE=aarch64-linux-android21;; *) ABI=armeabi-v7a; TRIPLE=armv7a-linux-androideabi21;; esac
+  atv-arm64|atv-armv7|atv-x86_64)   # Android TV: the NDK's clang, SDL2 and curl from tools/androidtv/build-deps.sh, API 21 and up
+    case "$TARGET" in atv-arm64) ABI=arm64-v8a; TRIPLE=aarch64-linux-android21;; atv-x86_64) ABI=x86_64; TRIPLE=x86_64-linux-android21;; *) ABI=armeabi-v7a; TRIPLE=armv7a-linux-androideabi21;; esac
     B="$ROOT/build/atv-$ABI"; mkdir -p "$B/tp" "$B/obj"
     NDK="${NDK:-$ORIGIN_BUILD/android/sdk/ndk/27.2.12479018}"; NBIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
     PM="-ffile-prefix-map=$ROOT=."   # no build-machine paths in the published library
     CC="$NBIN/clang --target=$TRIPLE -fPIC $PM"; CXX="$NBIN/clang++ --target=$TRIPLE -fPIC $PM"; AR="$NBIN/llvm-ar"; WEBPCC="$CC"
     D="$B/deps"; [ -f "$D/lib/libSDL2.so" ] || { echo "no $D/lib/libSDL2.so: run tools/androidtv/build-deps.sh $ABI first"; exit 1; }
-    TFLAGS="-DSB_ANDROIDTV=1 -DSTBI_NEON -D_FILE_OFFSET_BITS=64 -I$D/include -include $ROOT/src/platform/androidtv/compat.h -DSB_REPO=\"androidtv\" -DSB_PKG_PREFIX=\"stremio-origin-androidtv-\" -DSB_PKG_SUFFIX=\".apk\""   # updates: stremio-origin-androidtv-<x.y.z>-<abi>.apk from the Android TV releases (the name tools/androidtv/apk.sh gives)
+    NEON="-DSTBI_NEON"; [ "$ABI" = x86_64 ] && NEON=   # stb_image's NEON paths are arm's: an x86_64 library takes its plain C, which is what libwebp's loop already does by dropping the *_sse*/*_msa*/*_mips* files
+    TFLAGS="-DSB_ANDROIDTV=1 $NEON -D_FILE_OFFSET_BITS=64 -I$D/include -include $ROOT/src/platform/androidtv/compat.h -DSB_REPO=\"androidtv\" -DSB_PKG_PREFIX=\"stremio-origin-androidtv-\" -DSB_PKG_SUFFIX=\".apk\""   # updates: stremio-origin-androidtv-<x.y.z>-<abi>.apk from the Android TV releases (the name tools/androidtv/apk.sh gives)
     APPID="${APPID:-app.stremioorigin.tv}"   # (androidtv/app/build.gradle's applicationId)
     LIBS="-L$D/lib -lSDL2 -lGLESv2 -lEGL -llog -landroid -lz -lm -ldl -static-libstdc++"
     PLAT=androidtv ;;
