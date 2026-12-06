@@ -61,7 +61,7 @@ static Tween supK; static int supWant; /* the support row: which code shows (0 t
 #include "core/guard.h"
 
 typedef struct { const char *v, *lb; } Opt;
-typedef struct { char k[160]; char lb[96], ds[200]; const Opt *opts; int nopts; const char *d; int action, info, raw, off, sub, danger; Opt dyn[40]; char dynS[40][64]; } Setting; /* off: greyed, not selectable; danger: an ending (Disconnect), as Log out: under a line, in its red, with its mark */
+typedef struct { char k[160]; char lb[96], ds[200]; const Opt *opts; int nopts; const char *d; int action, info, raw, off, sub, danger; const char *grp; Opt dyn[40]; char dynS[40][64]; } Setting; /* off: greyed, not selectable; danger: an ending (Disconnect), as Log out: under a line, in its red, with its mark. grp: the name of the group this row leads, drawn in the space above it (a page whose rows are of several kinds says so, in the same small letters the categories' groups use) */
 typedef struct { const char *g, *lb, *ic, *ds; const char *prev; Setting *opts; int n; int out, go; } Cat; /* go: the tab is the button (1 the player's customising, 2 Home's), its page a big picture of it playing */
 static const Opt OO[] = { { "true", "On" }, { "false", "Off" } };
 static const Opt PWO[] = { { "false", "Off" }, { "50", "50%" }, { "60", "60%" }, { "70", "70%" }, { "80", "80%" }, { "90", "90%" }, { "100", "100%" } }; /* (previews before playing: how much of the film first) */
@@ -93,7 +93,10 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" }, { "adaptive", "F
 static const Opt TRP[] = { { "bg", "Behind Home" }, { "card", "In the poster" } };
 /* Appearance's keys, their choices and defaults: the one list Settings and the Appearance studio on Home (screens/board.c) both read */
 static const struct { const char *k; const Opt *o; int n; const char *d; } LOOK[] = { { "accent", ACCENT_OPTS, 20, "logo" }, { "ssDelay", SS_OPTS, 5, "5" }, { "clockFormat", CLOCKO, 2, "24" },
-  { "spoilers", SPOILO, 3, "off" }, { "bgTrailer", OO, 2, "true" }, { "trailerPlace", TRP, 2, "bg" }, { "bgTrailerVol", SVOL, 10, "70" } };
+  { "spoilers", SPOILO, 3, "off" }, { "bgTrailer", OO, 2, "true" }, { "trailerPlace", TRP, 2, "bg" }, { "bgTrailerVol", SVOL, 10, "70" },
+  /* the guard's two keys that decide what a person sees on Home, not what it decides about a title: they are Home Studio's
+     stop, and Settings ▸ General ▸ Content guard writes the same keys when there is no Home Studio to open */
+  { "guardMode", GMODE, 3, "off" }, { "guardUnknown", GUNKN, 2, "off" }, { "guardChip", OO, 2, "true" } };
 static const char *look_def(const char *k) { for (size_t i = 0; i < sizeof LOOK / sizeof LOOK[0]; i++) if (!strcmp(LOOK[i].k, k)) return LOOK[i].d; return ""; }
 int settings_choices(const char *k, const char **v, const char **lb, int max) { for (size_t i = 0; i < sizeof LOOK / sizeof LOOK[0]; i++) if (!strcmp(LOOK[i].k, k)) { int n = LOOK[i].n < max ? LOOK[i].n : max; for (int j = 0; j < n; j++) { if (v) v[j] = LOOK[i].o[j].v; if (lb) lb[j] = LOOK[i].o[j].lb; } return n; } return 0; }
 const char *settings_look_default(const char *k) { return look_def(k); }
@@ -108,7 +111,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 13
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[9], audL[9], guardB[24], guardS[24], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[9], audL[9], guardB[26], guardS[26], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -126,6 +129,7 @@ static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats
 #define PKY (WY + 98)        /* the choices under their heading */
 #define PKH (COLH - 98)
 #define ROWGAP 4.0f
+#define GRP_H 40.0f   /* the space a group's name takes above the row it leads (28 of letters, 12 below them) */
 #define HEADH 46.0f          /* the heading of the panel: 38 px on a 46 px line, 18 under it */
 
 /* the focus highlight: one pill per column that glides between rows (rows of different heights) and fades its colour */
@@ -272,15 +276,19 @@ static void play_layout(void) {
     for (int i = 0; i < 9; i++) { if (!sndOn && i == 5) continue; audL[n++] = audS[i]; } set_count(audL, n); }
   guard_layout();
 }
-/* the guard's rows: its rules come and go with the mode (the level shows either way, it sets what the
-   defaults would be) */
+/* the guard's rows, in the order the person meets them: what it decides with, what it says about a title it keeps back,
+   what it watches for (the guide's categories, the word packs, the blocked genres, each group under its own name), and
+   the titles the person set aside by hand. What the guard does to a card on Home — its mode, whether the age chip stands
+   on the corner, and whether a title the guide says nothing about is judged by its age — is Home Studio's Content guard
+   stop, beside the other decisions about Home; the mode's row stays on this page only where there is no Home Studio to
+   open, so a key is never reachable in one place alone. */
 static void guard_layout(void) {
-  int on = strcmp(store_get("guardMode", "off"), "off") != 0, n = 0;
-  guardS[n++] = guardB[0]; guardS[n++] = guardB[1];
-  if (on) { char nm[150]; int k = guard_skip_names(nm, sizeof nm); /* what is kept out by hand, read again with the group */
-    if (k > 0) { char c[8]; snprintf(c, sizeof c, "%d", k); snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s  \xc2\xb7  %s", T1("{n} kept", "n", c), nm); }
-    else snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s", T("None so far. Hold OK on a title's card and its menu keeps that one out, picture and all"));
-    for (int i = 2; i < 24; i++) guardS[n++] = guardB[i]; }
+  int n = 0;
+  if (!home_edit_available() || home_rows_only()) guardS[n++] = guardB[24]; /* no studio on this face: its mode is this page's row */
+  char nm[150]; int k = guard_skip_names(nm, sizeof nm); /* what is kept out by hand, read again with the group */
+  if (k > 0) { char c[8]; snprintf(c, sizeof c, "%d", k); snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s  \xc2\xb7  %s", T1("{n} kept", "n", c), nm); }
+  else snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s", T("None so far. Hold OK on a title's card and its menu keeps that one out, picture and all"));
+  for (int i = 0; i < 24; i++) guardS[n++] = guardB[i];
   set_count(guardS, n);
 }
 static void usb_row(void) {
@@ -329,31 +337,40 @@ static void build(void) {
     set_s(&audS[7], "wordShieldLen", "Block length", "How long the hush holds: the blocked word's or line's own size, plus a breath before and after", SHLEN, 3, "normal"); }
   { static const Opt SHSCO[] = { { "word", "Per word" }, { "line", "Whole line" } };
     set_s(&audS[8], "wordShieldScope", "Block span", "Per word: the hush sits where the rude word sits, the line's moment split by its place. Whole line: the whole subtitle line that holds a rude word goes quiet", SHSCO, 2, "word"); }
-  /* the content guard (core/guard.c): the mode and the strictness, then what it guards — the guide's
-     five categories, the theme word packs (their toggles and the store's comma lists are one: cur_val
-     and set_val read and write them whole), the blocked genres, and the words themselves — then the
-     reason's tag. Continue Watching, the library and live channels are never guarded; OK always
-     opens a guarded title (a blurred one it first shows clear) */
+  /* the content guard (core/guard.c). This page is what the guard IS: how hard it looks, what it watches for, and what it
+     says about a title it keeps back. What the person SEES on Home — whether a guarded title's picture is blurred or its
+     card taken away, whether a title the guide says nothing about is judged by its age, and whether the age chip stands on
+     the card — is Home Studio's Content guard stop, next to everything else that decides how Home looks. The two surfaces
+     write the same store keys, and both do it live; on a face with no Home Studio to open, the mode's row stays here
+     (guard_layout), so no key is ever reachable in only one place. guardB's places: 0 strictness, 1 the packs' words,
+     2 titles the guide is silent on, 3 naming the reasons, 4..8 the guide's categories, 9..15 the theme packs,
+     16..22 the blocked genres, 23 the titles kept out by hand, 24 the mode (shown only where there is
+     no Home Studio to open it in).
+     Continue Watching, the library and live channels are never guarded; OK always opens a guarded title (a blurred one it
+     first shows clear). */
   {
-    set_s(&guardB[0], "guardMode", "Guard mode", "Blur a guarded title's picture, or take its card away; its page and playing stay open. OK on a blurred card shows it first. In Hide, Discover keeps a line of how many it hid: that leads back here", GMODE, 3, "off");
-    set_s(&guardB[1], "guardLevel", "Strictness", "Gentle: severe reports and strong words only; Balanced: moderate ones and two hints too; Strict: anything reported, a single hint enough", GLEV, 3, "balanced");
-    static const char *GCAT_LB[PG_CATS] = { "Nudity & romance", "Violence", "Strong language", "Drugs & alcohol", "Frightening scenes" };
-    for (int i = 0; i < PG_CATS; i++) { Setting *s = &guardB[2 + i]; char k[12]; snprintf(k, sizeof k, "__gcat%d", i);
-      set_s(s, k, GCAT_LB[i], "", OO, 2, "true"); s->sub = 1; }
-    for (int i = 0; i < GUARD_THEMES; i++) { Setting *s = &guardB[7 + i]; char k[12]; snprintf(k, sizeof k, "__gth%d", i);
-      set_s(s, k, guard_theme_name(i), i == GT_HOLIDAYS ? "Christmas, Halloween, Easter and the like are treated as frightening themes" : "", OO, 2, "true"); s->sub = 1; } /* (a pack says its own plain name; T() at the draw) */
-    for (int i = 0; i < GUARD_GENRES; i++) { Setting *s = &guardB[14 + i]; char k[12]; snprintf(k, sizeof k, "__ggen%d", i);
-      set_s(s, k, guard_genre_name(i), "", OO, 2, "false"); s->sub = 1; }
-    set_s(&guardB[20], "guardText", "Words in titles and summaries", "The packs' words are looked for in a title's name and summary; the packs' lists are English for now", OO, 2, "true"); guardB[20].sub = 1;
-    set_s(&guardB[21], "guardWhy", "Show the reason", "The blurred card says what guarded it: the guide's category, a theme pack by its own name (\xe2\x80\x9cGuarded \xc2\xb7 Pagan holidays\xe2\x80\x9d), or a blocked genre", OO, 2, "true"); guardB[21].sub = 1;
+    static const char *GH_DECIDE = "How it decides", *GH_SAYS = "What it says", *GH_WATCH = "What it watches for",
+                      *GH_PACKS = "Theme word packs", *GH_GENRES = "Genres kept away", *GH_SET = "Titles you set aside";
+    set_s(&guardB[0], "guardLevel", "Strictness", "Gentle: severe reports and strong words only; Balanced: moderate ones and two hints too; Strict: anything reported, a single hint enough", GLEV, 3, "balanced"); guardB[0].grp = GH_DECIDE;
+    set_s(&guardB[1], "guardText", "Words in titles and summaries", "The packs' words are looked for in a title's name and summary; the packs' lists are English for now", OO, 2, "true"); guardB[1].sub = 1;
     /* a title the Parents Guide says nothing about at all (14 of the 107 this app was measured on), judged instead by the age
        its own country wrote on it. Off, and the row says so with the numbers: the floor is the one rule that cannot be
        argued with those 107 labels, because the labels for exactly those titles were written from the same empty page the
-       floor reads past — tests/guard/corpus/README.md keeps that reasoning, and the counting run prints the cost. */
-    set_s(&guardB[22], "guardUnknown", "Titles the guide says nothing about", "A title the guide has no answer for is judged by the age its country wrote for it, the same number its card shows. 15 gentle, 13 balanced, 12 strict. Measured: 5, 8 and 7 more cards kept back, none wanted by the labels", GUNKN, 2, "off"); guardB[22].sub = 1;
+       floor reads past — tests/guard/corpus/README.md keeps that reasoning, and the counting run prints the cost. The same
+       key stands in Home Studio, where it is one of the choices about what a card does. */
+    set_s(&guardB[2], "guardUnknown", "Titles the guide says nothing about", "A title the guide has no answer for is judged by the age its country wrote for it, the same number its card shows. 15 gentle, 13 balanced, 12 strict. Measured: 5, 8 and 7 more cards kept back, none wanted by the labels", GUNKN, 2, "off"); guardB[2].sub = 1;
+    set_s(&guardB[3], "guardWhy", "Show the reason", "A card kept back names every reason it had: the guide's categories, a theme pack by its own name, a genre kept away — \xe2\x80\x9cViolence & gore, Nudity\xe2\x80\x9d. The softened picture and the crossed eye already say the guard did it", OO, 2, "true"); guardB[3].grp = GH_SAYS;
+    static const char *GCAT_LB[PG_CATS] = { "Nudity & romance", "Violence", "Strong language", "Drugs & alcohol", "Frightening scenes" };
+    for (int i = 0; i < PG_CATS; i++) { Setting *s = &guardB[4 + i]; char k[12]; snprintf(k, sizeof k, "__gcat%d", i);
+      set_s(s, k, GCAT_LB[i], "", OO, 2, "true"); if (!i) s->grp = GH_WATCH; else s->sub = 1; }
+    for (int i = 0; i < GUARD_THEMES; i++) { Setting *s = &guardB[9 + i]; char k[12]; snprintf(k, sizeof k, "__gth%d", i);
+      set_s(s, k, guard_theme_name(i), i == GT_HOLIDAYS ? "Christmas, Halloween, Easter and the like are treated as frightening themes" : "", OO, 2, "true"); if (!i) s->grp = GH_PACKS; else s->sub = 1; } /* (a pack says its own plain name; T() at the draw) */
+    for (int i = 0; i < GUARD_GENRES; i++) { Setting *s = &guardB[16 + i]; char k[12]; snprintf(k, sizeof k, "__ggen%d", i);
+      set_s(s, k, guard_genre_name(i), "", OO, 2, "false"); if (!i) s->grp = GH_GENRES; else s->sub = 1; }
     /* the titles kept out of the guard by hand, from their own card's menu (core/guard.c keeps them): a row that only
       says what is kept out, and its words are made again with the group (guard_layout) */
-    set_s(&guardB[23], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[23].sub = 1; guardB[23].info = 1; guardB[23].raw = 1;
+    set_s(&guardB[23], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[23].grp = GH_SET; guardB[23].info = 1; guardB[23].raw = 1;
+    set_s(&guardB[24], "guardMode", "Guard mode", "Blur a guarded title's picture, or take its card away; its page and playing stay open. OK on a blurred card shows it first. In Hide, Discover keeps a line of how many it hid: that leads back here", GMODE, 3, "off");
   }
   set_s(&lookAcc, "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, look_def("accent")); /* first, right under its picture */
   set_s(&lookB[1], "clockFormat", "Clock", "24-hour or 12-hour time, everywhere the app shows it", CLOCKO, 2, look_def("clockFormat"));
@@ -375,7 +392,7 @@ static void build(void) {
     { "General", home_rows_only() ? "Arrange rows" : "Home Studio", "pf_edit", "", "hdemo", NULL, 0, 0, 2 }, /* (the tab itself opens it, on Home; its page, the studio playing) */
     { "General", "Player Studio", "ps_picture", "", "pdemo", NULL, 0, 0, 1 }, /* (the tab itself opens it; its page, the studio playing) */
     { "General", "Audio and subtitles", "set_aud", "Audio and subtitle languages, DTS, interface sounds", NULL, audL, 9, 0 }, /* (how subtitles look: Player Studio; the counts: play_layout; the level row in its place under the sounds: audL) */
-    { "General", "Content guard", "set_guard", "Blur or hide guarded titles, by your own rules", NULL, guardS, 2, 0 }, /* (the rules come and go with the mode: guard_layout; never Continue Watching, the library or live channels) */
+    { "General", "Content guard", "set_guard", "How hard it looks, and what it watches for; what a guarded card shows is Home Studio's", NULL, guardS, 2, 0 }, /* (the rules, under their own group names: guard_layout; never Continue Watching, the library or live channels) */
     { "General", "Appearance", "set_look", "Accent colour, screensaver, clock, trailers", "look", lookS, 6, 0 }, /* (only where Home cannot be customised whole: Home Studio holds all of it) */
     { "Account and system", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
     { "Account and system", "Profiles", "wn_people", "", NULL, profS, prof_opts(), 0 },
@@ -558,11 +575,12 @@ static void layout(void) {
   int same = S.raShown == S.shown;
   static RowA old[MAXROWS]; static float oldY[MAXROWS]; int oldN = S.optN0; memcpy(old, S.ra, sizeof old); memcpy(oldY, S.optY, sizeof oldY);
   for (int i = 0; i < S.optN; i++) { const Setting *o = &c->opts[i]; int nl = ds_lines(o); float h = 16 + 34 + (nl ? 4 + nl * DS_LH : 0) + 16; if (h < 68) h = 68;
+    float gy = o->grp && (i == 0 || c->opts[i - 1].grp != o->grp) ? GRP_H : 0; /* the group's name, in the space above the row it leads (one name, not one per row) */
     if (pv_kind(o) && h < PVR_H + 16) h = PVR_H + 16; /* (a preview row: room for its window, a little more than a row at most) */
     if (!strcmp(o->k, "__support")) h = SUP_H; /* the support row: brief, first in About */
     if (o->danger) y += 19; /* (under a line, as Log out) */
-    if (is_pcard(o)) { h = PC_H; S.optY[i] = y; S.optH[i] = h; int last = i + 1 >= S.optN || !is_pcard(&c->opts[i + 1]); if (i % PC_COLS == PC_COLS - 1 || last) y += h + (last ? 22 : PC_GAP); } /* (a card: the row's place moves on after every 4th) */
-    else { S.optY[i] = y; S.optH[i] = h; y += h + ROWGAP; }
+    if (is_pcard(o)) { h = PC_H; S.optY[i] = y + gy; S.optH[i] = h; int last = i + 1 >= S.optN || !is_pcard(&c->opts[i + 1]); if (i % PC_COLS == PC_COLS - 1 || last) y += gy + h + (last ? 22 : PC_GAP); } /* (a card: the row's place moves on after every 4th) */
+    else { S.optY[i] = y + gy; S.optH[i] = h; y += gy + h + ROWGAP; }
     RowA *r = &S.ra[i]; unsigned hs = hash_s(o->ds, hash_s(o->lb, 7)), kh = hash_s(o->k, 3); int on = is_switch(o) && !strcmp(cur_val(o), "true");
     if (!same) { memset(r, 0, sizeof *r); tween_set(&r->swK, on); tween_set(&r->swC, on); r->vAt = r->txAt = -10; }
     else { int j = -1; for (int q = 0; q < oldN && q < MAXROWS; q++) if (old[q].kh == kh) { j = q; break; } /* the same row, maybe moved */
@@ -1100,11 +1118,17 @@ static void draw_pcard(const Setting *o, int i, float x, float y, float w, float
     gfx_rect(cx - 20, fy - 2.5f, 40, 5, c); gfx_rect(cx - 2.5f, fy - 20, 5, 40, c);
     text_draw(T(o->lb), cx, y + 30 + fd + 22, 30, k > 0.5f ? 700 : 600, col_mix(WHITE_A(170), WHITE_A(255), k), 0, w - 28, ALIGN_CENTER); }
   gfx_scale_pop(); }
+/* a row that leads a group: its name is drawn in the space above it, and only once per group — the same test layout used
+   when it gave the row that space (a group's rows stand together, and the name belongs to the first of them) */
+static int grp_here(const Setting *o, int i) {
+  if (!o->grp || i <= 0 || S.shown >= ncat || !cats[S.shown].opts) return o->grp != NULL;
+  return cats[S.shown].opts[i - 1].grp != o->grp; }
 static void draw_row(const Setting *o, int i, float x, float y, float h, int f, float nx, float ny) {
   if (!strcmp(o->k, "__support")) { draw_support(o, x, y, h, f, nx, ny); return; }
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT, ar = rtl ? ALIGN_LEFT : ALIGN_RIGHT; RowA *r = &S.ra[i];
   float L = rtl ? x + CLW - 24 : x + 24, R = rtl ? x + 24 : x + CLW - 24; L += nx; R += nx; y += ny;
   float fk = r->fk.v; /* (how focused: the colours turn with the highlight) */
+  if (grp_here(o, i)) line(T(o->grp), L, y - GRP_H + 4, 28, 22, 600, WHITE_A(158), 0, CLW - 48, al); /* the group's own name: small, the same letters the categories' groups use */
   if (pv_kind(o)) { /* a preview row: its screen on the far side (playing while focused, a still a little dimmer otherwise), its value left of it */
     float sx = rtl ? R : R - PVR_W, sy = y + (h - PVR_H) / 2; gfx_opacity_push(0.8f + 0.2f * fk); /* (the still, then the scene playing over it as the focus comes; going, it fades back to the still) */
     if (fk < 0.999f) pv_draw(pv_kind(o), sx, sy, PVR_W, PVR_H, 1, 0); if (fk > 0.001f) pv_draw(pv_kind(o), sx, sy, PVR_W, PVR_H, fk, 1); gfx_opacity_pop();

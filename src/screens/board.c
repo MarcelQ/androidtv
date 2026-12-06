@@ -1969,7 +1969,7 @@ static void uf_draw(Board *b, float A) {
     else row_ahead(b, r, i);
     y += h; }
   gfx_clip_pop(); }
-enum { C_LAYOUT, C_COLOUR, C_TRAILERS, C_ROWS, C_SPOILERS, C_CLOCK, C_SAVER, C_APPLY, NCATS }; /* (Apply: the rail's last stop, OK there closes it all kept) */ /* (the studio's stops: its code is further down) */
+enum { C_LAYOUT, C_COLOUR, C_TRAILERS, C_ROWS, C_SPOILERS, C_GUARD, C_CLOCK, C_SAVER, C_APPLY, NCATS }; /* (Apply: the rail's last stop, OK there closes it all kept) */ /* (the studio's stops: its code is further down) */ /* (Content guard: what the guard does to a card on Home — its mode, the age rule for titles the guide says nothing about, the age chip on the corner. The rules behind it, what it watches for, are Settings ▸ General) */
 /* Unfold: the flat page and one soft glow (one quad), both in the theme's colour: a chosen accent's own; with a dynamic one
    (From the logo / From the artwork) the focused title's, from its logo or its artwork as that setting says, gliding to the
    next title's in about half a second (a channel, or a title whose colours are still worked out: the accent as it is) */
@@ -2444,9 +2444,9 @@ static void home_size_tick(float dt) { Board *b = &boards[0]; float t = home_k()
 #include "core/bgtrailer.h"
 #include "core/json.h"
 extern const uint32_t *settings_accent_rgb(int i); /* (core/app.c: the accent's colours) */
-static const char *const CAT_NAME[NCATS] = { "Layout", "Colour", "Trailers", "Rows", "Spoilers", "Clock", "Screensaver", "Apply" };
-static const char *const CAT_ICON[NCATS] = { "st_layout", "st_colour", "st_trailer", "st_rows", "st_spoil", "st_clock", "st_saver", "check" };
-static const char *const CAT_KEY[NCATS] = { "homeStyle", "accent", "trailerPlace", NULL, "spoilers", "clockFormat", "ssDelay", NULL };
+static const char *const CAT_NAME[NCATS] = { "Layout", "Colour", "Trailers", "Rows", "Spoilers", "Content guard", "Clock", "Screensaver", "Apply" };
+static const char *const CAT_ICON[NCATS] = { "st_layout", "st_colour", "st_trailer", "st_rows", "st_spoil", "set_guard", "st_clock", "st_saver", "check" };
+static const char *const CAT_KEY[NCATS] = { "homeStyle", "accent", "trailerPlace", NULL, "spoilers", NULL, "clockFormat", "ssDelay", NULL }; /* (Content guard: no one key, its rows name their own) */
 #define NLAY 3
 static const char *const LAY_NAME[NLAY] = { "Classic", "Cinema", "Unfold" }; /* (LY_CLASSIC, LY_CINEMA, LY_UNFOLD) */
 static const char *const LAY_VAL[NLAY] = { "0", "1", "3" }; /* (homeStyle's numbers: 2 was Billboard's) */
@@ -2465,7 +2465,7 @@ static int st_stop(int cat) { int c[NCATS], n = st_cats(c); for (int i = 0; i < 
 static float st_rail_h(void) { int c[NCATS], n = st_cats(c); return 92.0f * (float)(n - 1) + 96; }
 static float st_stop_y(float i) { return 576 - st_rail_h() / 2 + 48 + 92 * i; }
 static float st_card_y(int cat, float h) { float y = st_stop_y((float)st_stop(cat)) - h / 2; if (y > 1040 - h) y = 1040 - h; if (y < 110) y = 110; return y; }
-static const char *st_def(int cat) { return cat == C_LAYOUT ? "0" : settings_look_default(CAT_KEY[cat]); }
+static const char *st_def(int cat) { return cat == C_LAYOUT ? "0" : CAT_KEY[cat] ? settings_look_default(CAT_KEY[cat]) : ""; } /* (Content guard has no one key: its rows name their own, and each gets its default from the store's own list) */
 static const char *st_kept(int cat) { if (!CAT_KEY[cat]) return ""; const char *v = store_kept(CAT_KEY[cat], st_def(cat));
   if (cat == C_LAYOUT && strcmp(v, "1") && strcmp(v, "3")) return "0"; return v; } /* (a layout kept as Billboard's 2, or unknown: Classic, as Home shows it) */
 /* the card's choices, as laid out (x across its 380, y from its top). Every label is measured in the language shown: a
@@ -2474,10 +2474,11 @@ static const char *st_kept(int cat) { if (!CAT_KEY[cat]) return ""; const char *
    an ellipsis (studio_fit_check measures every language against these same boxes) */
 enum { IK_OPT, IK_SW, IK_SWITCH, IK_TILE, IK_STEP, IK_ACT };
 enum { A_ARRANGE, A_RESET, A_SAVER, A_DORESET, A_CANCEL };
-typedef struct { int kind, act, off, ci, nl, stack; float x, y, w, h, room; const char *lb, *val; } SItem;
+typedef struct { int kind, act, off, ci, nl, stack; float x, y, w, h, room; const char *lb, *val, *key; } SItem; /* key: the store key this row writes, when its stop holds more than one (Content guard: its mode, its age rule, its chip) */
 /* a card's whole layout: its choices and where its other parts stand (the title's lines; the reset's or Apply's words; the
-   colour sources; Trailers' "Where", its tiles' words and the no-trailer line; the spoiler sample; the colour's name) */
-typedef struct { int cat, confirm, n, tl, bl, wl, tln, ntl; float h, bodyY, srcY, whereY, ntY, sampleY, nameY; SItem it[32]; } SLay;
+   colour sources; Trailers' "Where", its tiles' words and the no-trailer line; the spoiler sample; the colour's name; a
+   stop's one line of its own, saying where the rest of it lives) */
+typedef struct { int cat, confirm, n, tl, bl, wl, tln, ntl, notel; float h, bodyY, srcY, whereY, ntY, sampleY, nameY, noteY; const char *note; SItem it[32]; } SLay;
 static SLay SL, SLo; /* the card shown, and the one it is crossfading from (a move along the rail) */
 #define RESET_BODY "Layout, size, rows, colour, clock, spoilers, screensaver and trailers go back to how they started."
 #define APPLY_BODY "Keep everything as it is now and go back to Home."
@@ -2497,8 +2498,18 @@ static SItem *si_add(SLay *L, int kind, int act, float x, float y, float w, floa
   if (text_width(s, 26, wt, 0) <= t->room) return t;
   if (kind == IK_STEP) { t->stack = 1; t->room = w - 56; t->h = 100; return t; } /* (its word over its control) */
   t->nl = 2; if (!small) t->h = 94; else t->h = 78; return t; }
-/* a row of the card at y: its height (the next one 12 below it) */
-static float si_row(SLay *L, int kind, int act, float y, const char *lb, const char *val) { return si_add(L, kind, act, 0, y, ST_W, kind == IK_ACT && act == A_RESET ? 48 : 64, lb, val)->h; }
+/* a row of the card at y: its height (the next one 12 below it), and the row itself when the caller has a key to give it */
+static SItem *si_rowi(SLay *L, int kind, int act, float y, const char *lb, const char *val) { return si_add(L, kind, act, 0, y, ST_W, kind == IK_ACT && act == A_RESET ? 48 : 64, lb, val); }
+static float si_row(SLay *L, int kind, int act, float y, const char *lb, const char *val) { return si_rowi(L, kind, act, y, lb, val)->h; }
+/* the value this row's own key holds now (its stop's key when it has none of its own), and whether the row is the one kept */
+static const char *st_row_key(const SLay *L, const SItem *t) { return t->key ? t->key : CAT_KEY[L->cat]; }
+/* the one switch a card holds, and the key its knob answers to (the Trailers card's switch has no key of its own: it is
+   its own key, whether the trailer plays behind Home at all) */
+static const char *st_switch_key(const SLay *L) { for (int i = 0; i < L->n; i++) if (L->it[i].kind == IK_SWITCH)
+  return L->it[i].key ? L->it[i].key : "bgTrailer"; return NULL; }
+static int st_switch_on(const SLay *L) { const char *k = st_switch_key(L); return k && strcmp(store_get(k, settings_look_default(k)), "false") != 0; }
+static int st_row_kept(const SLay *L, const SItem *t) { const char *k = st_row_key(L, t); if (!t->val || !k) return 0;
+  const char *d = t->key ? settings_look_default(k) : st_def(L->cat); return !strcmp(t->val, store_get(k, d && *d ? d : "")); }
 static int st_no_trailer(void) { const Item *it = focused_of(&boards[0]); return it && !trailer_available(sb_meta_cached(it->type, it->id), it->id); }
 static void st_layout(SLay *L, int cat, int confirm) {
   memset(L, 0, sizeof *L); L->cat = cat; L->confirm = confirm; const char *v[24], *lb[24]; int n;
@@ -2525,6 +2536,16 @@ static void st_layout(SLay *L, int cat, int confirm) {
     float h = si_row(L, IK_STEP, 1, y, "Volume", NULL); L->it[L->n - 1].off = off; y += h + 12; break; }
   case C_SPOILERS: n = settings_choices("spoilers", v, lb, 3); for (int i = 0; i < n; i++) y += si_row(L, IK_OPT, 0, y, lb[i], v[i]) + 12;
     L->sampleY = y + 6; y += 6 + 214 + 14 + 36 + 2 * 32 + 12; break;
+  case C_GUARD: { /* what the content guard does to a card on Home. The same keys Settings ▸ General ▸ Content guard
+      writes, and the rules behind them — how hard it looks, and everything it watches for — stay there: this stop is
+     only what a person sees change under their own eyes, on the cards, as they choose it. */
+    n = settings_choices("guardMode", v, lb, 3);
+    for (int i = 0; i < n; i++) { SItem *t = si_rowi(L, IK_OPT, 0, y, lb[i], v[i]); t->key = "guardMode"; y += t->h + 12; }
+    n = settings_choices("guardUnknown", v, lb, 2);
+    for (int i = 0; i < n; i++) { SItem *t = si_rowi(L, IK_OPT, 0, y, lb[i], v[i]); t->key = "guardUnknown"; y += t->h + 12; }
+    SItem *sw = si_rowi(L, IK_SWITCH, 0, y, "Age on the card", NULL); sw->key = "guardChip"; y += sw->h + 12;
+    L->note = "Its rules, what it looks for and how hard, are in Settings, under General.";
+    L->notel = text_wrap_count(T(L->note), ST_W, 3, 24, 400, 0); L->noteY = y; y += L->notel * 30 + 8; break; }
   case C_CLOCK: n = settings_choices("clockFormat", v, lb, 2); for (int i = 0; i < n; i++) y += si_row(L, IK_OPT, 0, y, lb[i], v[i]) + 12; break;
   case C_SAVER: n = settings_choices("ssDelay", v, lb, 5); for (int i = 0; i < n; i++) y += si_row(L, IK_OPT, 0, y, lb[i], v[i]) + 12; y += si_row(L, IK_ACT, A_SAVER, y, "Preview now", NULL) + 12; break;
   case C_APPLY: L->bodyY = y; L->bl = text_wrap_count(T(APPLY_BODY), ST_W, 4, 24, 400, 0); y += L->bl * 32 + 12; break;
@@ -2532,7 +2553,9 @@ static void st_layout(SLay *L, int cat, int confirm) {
   L->h = y - 12 + 30; }
 static void st_build(void) { st_layout(&SL, ED.cat, ED.confirm); }
 static int st_first(void) { for (int i = 0; i < SL.n; i++) if (!SL.it[i].off) return i; return 0; }
-static int st_kept_item(void) { const char *kv = st_kept(ED.cat); if (ED.cat == C_TRAILERS && style_shown() == LY_UNFOLD) kv = "card"; /* (Unfold: the one in effect) */ for (int i = 0; i < SL.n; i++) if (SL.it[i].val && !SL.it[i].off && !strcmp(SL.it[i].val, kv)) return i; return st_first(); }
+static int st_kept_item(void) { const char *kv = st_kept(ED.cat); if (ED.cat == C_TRAILERS && style_shown() == LY_UNFOLD) kv = "card"; /* (Unfold: the one in effect) */
+  for (int i = 0; i < SL.n; i++) { const SItem *t = &SL.it[i]; if (!t->val || t->off) continue; /* (its switch: no value to stand on, as ever) */
+    if (t->key ? st_row_kept(&SL, t) : !strcmp(t->val, kv)) return i; } return st_first(); } /* (a row that writes its own key answers to that key) */
 static int st_act_item(int act) { for (int i = 0; i < SL.n; i++) if (SL.it[i].kind == IK_ACT && SL.it[i].act == act) return i; return st_first(); }
 /* the next choice that way: Up / Down the nearest below or above (its column first), Left / Right on the same line */
 static int st_find(int from, int k) {
@@ -2701,8 +2724,12 @@ static void st_reset_all(Board *b) { store_preview_clear(); store_set("homeLayou
 static void st_scale(Board *b, int k) { int v = atoi(store_get("homeScale", "100")), mx = scale_max(); if (v < 40 || v > 130) v = 100; if (v > mx) v = mx; v += (k == K_RIGHT ? 10 : -10); if (v < 40 || v > mx) { nudge_start(&b->nudge, k); return; } char t[8]; snprintf(t, sizeof t, "%d", v); store_set("homeScale", t); board_home_rescale(); app_edit_kick(k == K_RIGHT ? 1 : -1, 1); sound_play(SND_TOGGLE); }
 static void st_volume(Board *b, int k) { const char *v[10]; int n = settings_choices("bgTrailerVol", v, NULL, 10), ci = 0; const char *cur = store_get("bgTrailerVol", settings_look_default("bgTrailerVol")); for (int i = 0; i < n; i++) if (!strcmp(v[i], cur)) ci = i;
   int nx = ci + (k == K_RIGHT ? 1 : -1); if (nx < 0 || nx >= n) { nudge_start(&b->nudge, k); return; } store_set("bgTrailerVol", v[nx]); btr_volume_apply(); sound_play(SND_TOGGLE); } /* (heard at once on the trailer playing) */
-static void st_commit(Board *b, const SItem *t) { const char *key = CAT_KEY[ED.cat]; if (!key || !t->val) return; store_preview(key, NULL);
-  if (!strcmp(store_kept(key, st_def(ED.cat)), t->val)) { nudge_start(&b->nudge, K_OK); return; } store_set(key, t->val); app_edit_kick(1, 0.8f); sound_play(SND_TOGGLE); }
+/* the guard's own keys, written here: the boards weigh their cards again, and the titles Hide had taken away come back
+   (its rules are compared to the last ones on every card, so only the set of guarded titles needs the rows remade) */
+static void st_guard_changed(const char *key) { if (!strcmp(key, "guardMode") || !strcmp(key, "guardUnknown")) board_guard_changed(); }
+static void st_commit(Board *b, const SItem *t) { const char *key = st_row_key(&SL, t); if (!key || !t->val) return; store_preview(key, NULL);
+  const char *d = t->key ? settings_look_default(key) : st_def(ED.cat); /* (a row of a stop that holds several keys: that row's own default) */
+  if (!strcmp(store_kept(key, d && *d ? d : ""), t->val)) { nudge_start(&b->nudge, K_OK); return; } store_set(key, t->val); st_guard_changed(key); app_edit_kick(1, 0.8f); sound_play(SND_TOGGLE); }
 static int edit_key(Board *b, int k) {
   if (k == K_YELLOW) { st_close(b); return 1; } /* (the key that opened it closes it, from anywhere in it) */
   if (ED.arr) return arr_key(b, k);
@@ -2719,7 +2746,10 @@ static int edit_key(Board *b, int k) {
   if ((k == K_LEFT || k == K_RIGHT) && t->kind == IK_STEP) { if (t->act == 0) st_scale(b, k); else st_volume(b, k); return 1; } /* (each step kept at once) */
   if (k == K_OK) {
     if (t->kind == IK_OPT || t->kind == IK_SW || t->kind == IK_TILE) st_commit(b, t);
-    else if (t->kind == IK_SWITCH) { int on = strcmp(store_get("bgTrailer", settings_look_default("bgTrailer")), "false") != 0; store_set("bgTrailer", on ? "false" : "true"); btr_key(0); app_edit_kick(on ? -1 : 1, 0.7f); sound_play(SND_TOGGLE); } /* (off: any preview stops) */
+    else if (t->kind == IK_SWITCH) { const char *key = t->key ? t->key : "bgTrailer"; /* (a switch with no key of its own is the trailer's "On Home") */
+      int on = strcmp(store_get(key, settings_look_default(key)), "false") != 0; store_set(key, on ? "false" : "true");
+      if (!t->key) btr_key(0); /* (the trailer's own: off, any preview stops) */
+      app_edit_kick(on ? -1 : 1, 0.7f); sound_play(SND_TOGGLE); } /* (Home redraws on the spot: what the guard keeps back, or the age chip, is seen going and coming) */
     else if (t->kind == IK_ACT) {
       if (t->act == A_ARRANGE) arr_enter(b);
       else if (t->act == A_RESET) { st_fade_from(0); ED.confirm = 1; st_build(); ED.sel = st_act_item(A_CANCEL); ED.restAt = app_now(); } /* "Reset everything?": Cancel first */
@@ -2766,7 +2796,7 @@ void edit_tick(float dt) {
   { float y = st_card_y(ED.cat, SL.h); if (ED.ch.to != SL.h) tween_to(&ED.ch, SL.h, 0.22f, EASE_SNAP); if (ED.cy.to != y) tween_to(&ED.cy, y, 0.22f, EASE_SNAP); tween_tick(&ED.ch, dt); tween_tick(&ED.cy, dt); } /* (the card's height and place follow its category) */
   if (ED.inCard && ED.sel < SL.n) { float x, y, w, h, r, f; st_focus_box(&SL.it[ED.sel], &x, &y, &w, &h, &r, &f); tween_to(&ED.fx, x, 0.16f, EASE_SNAP); tween_to(&ED.fy, y, 0.16f, EASE_SNAP); tween_to(&ED.fw, w, 0.16f, EASE_SNAP); tween_to(&ED.fh, h, 0.16f, EASE_SNAP); tween_to(&ED.fr, r, 0.16f, EASE_SNAP); tween_to(&ED.ff, f, 0.16f, EASE_SNAP); }
   tween_tick(&ED.fx, dt); tween_tick(&ED.fy, dt); tween_tick(&ED.fw, dt); tween_tick(&ED.fh, dt); tween_tick(&ED.fr, dt); tween_tick(&ED.ff, dt);
-  { int on = strcmp(store_get("bgTrailer", "true"), "false") != 0; tween_to(&ED.swk, on ? 1 : 0, 0.16f, EASE_SNAP); tween_tick(&ED.swk, dt); }
+  { int on = st_switch_on(&SL); tween_to(&ED.swk, on ? 1 : 0, 0.16f, EASE_SNAP); tween_tick(&ED.swk, dt); } /* (whichever switch this card holds: the trailer's, or the guard's age chip) */
   st_previews(b); }
 /* ---- drawing ---- */
 /* the rail's and the card's glass: the top bar's own liquid glass, one to one (core/app.c lg_glass: the page behind them,
@@ -2929,8 +2959,9 @@ static void st_content(Board *b, const SLay *L, float cx, float Y, float a, int 
   if (L->confirm || cat == C_APPLY) text_draw_wrapped(T(L->confirm ? RESET_BODY : APPLY_BODY), ax, Y + L->bodyY, 380, L->bl, 24, 400, WHITE_A((int)(200 * a)), 0, al, 32);
   if (!L->confirm && cat == C_TRAILERS) { int off = L->n > 1 && L->it[1].off; text_draw_wrapped(T("Where"), ax, Y + L->whereY, 380, L->wl, 24, 500, WHITE_A((int)((off ? 60 : 170) * a)), 0, al, 30);
     if (L->ntl) text_draw_wrapped(T("No trailer for this title"), ax, Y + L->ntY, 380, L->ntl, 24, 500, WHITE_A((int)(150 * a)), 0, al, 30); } /* (it still saves) */
+  if (!L->confirm && L->notel) text_draw_wrapped(T(L->note), ax, Y + L->noteY, 380, L->notel, 24, 400, WHITE_A((int)(150 * a)), 0, al, 30); /* a stop that is only part of a thing says where the rest of it is */
   const char *kv = CAT_KEY[cat] ? st_kept(cat) : "";
-  for (int i = 0; i < L->n; i++) { const SItem *t = &L->it[i]; if (t->kind == IK_SW) continue; float ia = a * (t->off ? 0.35f : 1); st_item_draw(b, cat, t, rtl ? cx + 380 - t->x - t->w : cx + t->x, Y + t->y, t->val && !strcmp(t->val, kv), rtl, ia); }
+  for (int i = 0; i < L->n; i++) { const SItem *t = &L->it[i]; if (t->kind == IK_SW) continue; float ia = a * (t->off ? 0.35f : 1); st_item_draw(b, cat, t, rtl ? cx + 380 - t->x - t->w : cx + t->x, Y + t->y, t->key ? st_row_kept(L, t) : t->val && !strcmp(t->val, kv), rtl, ia); }
   if (live && ED.inK.v > 0.003f) { float fk = ED.inK.v, fX = rtl ? cx + 380 - ED.fx.v - ED.fw.v : cx + ED.fx.v, fY = Y + ED.fy.v; /* the focus: a white light (never the accent), its fill under the words */
     gfx_opacity_push(fk * a); if (ED.ff.v > 0.01f) gfx_rrect(fX, fY, ED.fw.v, ED.fh.v, ED.fr.v, WHITE_A((int)(48 * ED.ff.v))); gfx_ring(fX, fY, ED.fw.v, ED.fh.v, ED.fr.v, 2.5f, WHITE_A(255)); gfx_opacity_pop(); }
   for (int i = 0; i < L->n; i++) { const SItem *t = &L->it[i]; if (t->kind != IK_SW) continue; st_item_draw(b, cat, t, rtl ? cx + 380 - t->x - t->w : cx + t->x, Y + t->y, t->val && !strcmp(t->val, kv), rtl, a); }
@@ -2994,6 +3025,7 @@ int studio_fit_check(const char *assetDir) {
         if (all) fprintf(stderr, "[fit] %s: \"%s\" %.0f of %.0f px (%d line%s%s)\n", lc, s, text_width(s, 26, wt, 0), t->room, t->nl, t->nl > 1 ? "s" : "", t->stack ? ", its control under it" : "");
         if (t->stack ? text_width(s, 26, wt, 0) > t->room : !fit_lines(s, t->room, t->nl, 26, wt)) FAIL("\"%s\" does not fit its row (%.0f px of room, %d line%s)", s, t->room, t->nl, t->nl > 1 ? "s" : ""); }
       if (!conf && cat == C_TRAILERS) { if (!fit_lines(T("Where"), ST_W, 2, 24, 500)) FAIL("\"%s\"", T("Where")); if (!fit_lines(T("No trailer for this title"), ST_W, 2, 24, 500)) FAIL("\"%s\" does not fit in two lines", T("No trailer for this title")); }
+      if (!conf && L.notel && L.note && !fit_lines(T(L.note), ST_W, L.notel, 24, 400)) FAIL("the note \"%s\" does not fit its %d lines", T(L.note), L.notel);
       if (conf && !fit_lines(T(RESET_BODY), ST_W, 8, 24, 400)) FAIL("the reset's words do not fit");
       if (!conf && cat == C_APPLY && !fit_lines(T(APPLY_BODY), ST_W, 4, 24, 400)) FAIL("Apply's words do not fit in four lines");
       if (!conf && cat == C_COLOUR) for (int k = 0; k < L.n; k++) if (L.it[k].kind == IK_SW && text_width(T(L.it[k].lb), 24, 500, 0) > ST_W) FAIL("the colour \"%s\" is wider than its line", T(L.it[k].lb)); }
@@ -3053,7 +3085,7 @@ int homeedit_demo_draw(float x, float y, float w, float h, float r, float a) {
   { float k = ED.inCard ? 1 : 0; tween_to(&ED.inK, k, 0.16f, EASE_SNAP); tween_tick(&ED.inK, dt); }
   if (ED.inCard && ED.sel < SL.n) { float fx, fy, fw, fh, fr, ff; st_focus_box(&SL.it[ED.sel], &fx, &fy, &fw, &fh, &fr, &ff); tween_to(&ED.fx, fx, 0.16f, EASE_SNAP); tween_to(&ED.fy, fy, 0.16f, EASE_SNAP); tween_to(&ED.fw, fw, 0.16f, EASE_SNAP); tween_to(&ED.fh, fh, 0.16f, EASE_SNAP); tween_to(&ED.fr, fr, 0.16f, EASE_SNAP); tween_to(&ED.ff, ff, 0.16f, EASE_SNAP); }
   tween_tick(&ED.fx, dt); tween_tick(&ED.fy, dt); tween_tick(&ED.fw, dt); tween_tick(&ED.fh, dt); tween_tick(&ED.fr, dt); tween_tick(&ED.ff, dt);
-  { int on = strcmp(store_get("bgTrailer", "true"), "false") != 0; tween_to(&ED.swk, on ? 1 : 0, 0.16f, EASE_SNAP); tween_tick(&ED.swk, dt); }
+  { int on = st_switch_on(&SL); tween_to(&ED.swk, on ? 1 : 0, 0.16f, EASE_SNAP); tween_tick(&ED.swk, dt); } /* (whichever switch this card holds: the trailer's, or the guard's age chip) */
   tween_set(&ED.rk, 1); tween_set(&ED.ak, 0);
   /* the Layout card: Home in the focused layout (drawn again a few times, 1 s apart, while its pictures come), the page
      dipping out and back in as it changes, as on Home */

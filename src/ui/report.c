@@ -19,8 +19,15 @@
    card already owns in that corner is handed in as `corner`: the width ui/widgets.c's card_marks takes for this title's
    watched and saved discs, 0 when the caller draws none. The chip steps inside them rather than over them: a disc is a
    fact about this person and this number a fact about the title, and neither covers the other. Drawn after the guard's
-   shade, so the letters are never the thing that is out of focus. */
+   shade, so the letters are never the thing that is out of focus. Home Studio ▸ Content guard turns it away altogether,
+   for a person who does not want a number standing on every card: the discs keep the corner to themselves then, and the
+   age is still on the title's page and on the hero's line. */
+/* the age chip, when a person turns it away: Home Studio ▸ Content guard decides whether the title's own age stands on
+   its card at all. Read with the store's serial, because a card asks this many times a frame. */
+static int chip_on(void) { static unsigned ser = ~0u; static int on = 1;
+  if (ser != store_serial()) { ser = store_serial(); on = strcmp(store_get("guardChip", "true"), "false") != 0; } return on; }
 float report_chip(const Item *it, float x, float y, float w, float h, float corner) {
+  if (!chip_on()) return 0;                                       /* turned away: the corner is the discs' own, and the age is on its page */
   if (!it || !it->id[0] || w < 130) return 0;                       /* a card too small for these words: its page says them */
   char ag[40]; if (parental_age_label(it->id, ag, sizeof ag) < 0 || !ag[0]) return 0;
   int px = (int)(w * 0.072f); if (px < 15) px = 15; if (px > 24) px = 24;

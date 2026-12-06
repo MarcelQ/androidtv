@@ -21,7 +21,8 @@ int report_whys(const Item *it, const GuardConf *g, char *out, size_t cap, int m
    watched and saved discs are kept clear of it by `corner`, the width the caller's own marks take in that corner
    (ui/widgets.c's card_marks_w; 0 when it draws none). Drawn after the guard's shade, so the letters are never the
    thing out of focus. 0 when nothing is known of this title, or the room left beside the discs is not enough for the
-   word — its own page says it then; its width else. */
+   word — its own page says it then; its width else. The store's guardChip (Home Studio ▸ Content guard) turns it away for every card, in which case nothing is
+    drawn and nothing else moves: the discs have the corner to themselves. */
 float report_chip(const Item *it, float x, float y, float w, float h, float corner);
 
 /* the age, then what the report says it is about: the categories' own names with three marks for their level, the very
