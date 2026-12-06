@@ -7,6 +7,8 @@
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "core/app.h"
+#include "core/guard.h"
+#include "core/i18n.h"
 #include "core/parental.h"
 #include <stdio.h>
 #include <string.h>
@@ -34,19 +36,22 @@ float report_chip(const Item *it, float x, float y, float w, float h, float corn
 /* What the report says, in the player's own make (src/screens/player.c's notice as the film starts): the category's name,
    then three marks for how much of it its voters agreed on — full when they settled it, hollow when there were too few of
    them to say much (core/parental.c's parental_conf, whose cuts were measured over the corpus's 336 categories: 163
-   settled, 122 sound, 51 thin). The strongest category first, because that is the one the words are there for. */
-static float report_tags(const Item *it, float x, float y, int px, uint32_t col, float maxW, float *wout) {
+   settled, 122 sound, 51 thin). The strongest category first, because that is the one the words are there for.
+   maxn: how many categories at most. measure: 1 to only answer how wide it would be and draw nothing — a line's whole
+   width is needed before any of its parts can be placed, and drawing it twice to find that out leaves two of them. */
+static float report_tags(const Item *it, float x, float y, int px, uint32_t col, int maxn, int measure, float *wout) {
   const ParGuide *g = it && it->id[0] ? parental_known(it->id) : NULL;
   if (!g || !g->n) { if (wout) *wout = 0; return 0; }
   int ord[PG_CATS], n = 0;
   for (int i = 0; i < g->n && n < PG_CATS; i++) ord[n++] = i;
   for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++)          /* strongest category first */
     if (g->lvl[ord[b]] > g->lvl[ord[a]]) { int t = ord[a]; ord[a] = ord[b]; ord[b] = t; }
-  if (n > 3) n = 3;
+  if (n > maxn) n = maxn;
   float dr = px * 0.16f, dsp = dr * 2.6f, gap = px * 0.34f, sep = px * 0.95f, nw[3], tot = 0;
   for (int i = 0; i < n; i++) { nw[i] = text_width(parental_cat_name(g->cat[ord[i]]), px, 600, 0);
     tot += nw[i] + gap + 3 * dsp + (i + 1 < n ? sep : 0); }
-  if (maxW > 0 && tot > maxW) { if (wout) *wout = tot; return 0; }     /* would not fit: the caller decides what to drop */
+  if (wout) *wout = tot;
+  if (measure) return tot;
   float pen = x, cy = y + text_line_height(px) / 2;
   for (int i = 0; i < n; i++) {
     int c = g->cat[ord[i]], lv = g->lvl[ord[i]], thin = parental_conf(g, c) == PG_CONF_THIN;
@@ -55,18 +60,59 @@ static float report_tags(const Item *it, float x, float y, int px, uint32_t col,
     for (int d = 0; d < 3; d++) { float dx = pen + dr + d * dsp;       /* three marks, the level's worth of them lit */
       if (d < lv) { if (thin) gfx_ring(dx - dr, cy - dr, dr * 2, dr * 2, dr, 1.2f, lit); else gfx_circle(dx, cy, dr, lit); }
       else gfx_circle(dx, cy, dr * 0.72f, WHITE_A(55)); }
-    pen += 3 * dsp + sep; }
-  if (wout) *wout = tot;
+    pen += 3 * dsp + (i + 1 < n ? sep : 0); }
   return tot; }
 
-float report_line(const Item *it, float x, float y, int px, uint32_t col, int align, float maxW) {
-  char ag[40]; int known = parental_age_label(it ? it->id : NULL, ag, sizeof ag) >= 0 && ag[0];
-  float tw = 0; report_tags(it, 0, y, px, col, 0, &tw);              /* measured first: the line's whole width is needed to place it */
-  float aw = known ? text_width(ag, px, 700, 0.5f) : 0;
-  float gap = tw && aw ? px * 0.9f : 0, tot = aw + gap + tw;
-  if (maxW > 0 && tot > maxW) { known = 0; aw = gap = 0;            /* the age goes first: the report's words are the news */
-    if (maxW > 0 && tw > maxW) return 0; tot = tw; }
+/* the guard's own words for this title: "Guarded · Violence & gore", the reason its picture is out of focus, in the same
+   make as the tag a card wears under its crossed eye (ui/spoil.c). 0 when nothing is kept back, when the person asked to
+   see this one (guard_reveal: its art is back, so there is nothing to explain), and when they turned the reasons off
+   (guardWhy). */
+static int report_reason(const Item *it, char *out, size_t cap) {
+  if (!it || !it->id[0] || cap < 32) return 0;                 /* the buffer must hold "Guarded · " and something after it */
+  GuardConf g; guard_conf(&g);
+  if (!g.mode || !g.why || guard_reveal_at(it->id)) return 0;    /* the same rule the card's tag keeps (ui/spoil.c): no reason when the person asked for no reasons */
+  int why = GUARD_W_NONE; if (!guard_check(it, NULL, &g, &why) || why == GUARD_W_NONE) return 0;
+  const char *nm = guard_why_name(why); if (!nm || !*nm) return 0;
+  snprintf(out, cap, "%s \xc2\xb7 %s", T("Guarded"), T(nm)); return 1; }
+
+/* The one line a hero's or a face's info band carries under the year and length line: the age as the title's own country
+   wrote it, what its report says it is about, and what the guard decided about its picture. Those places need the reason
+   most and have the least room to say it in: their art is the softened backdrop behind the words (core/app.c's
+   bg_art_soft), with no card to put a mark and a sentence on, so without this line the reason would simply not exist
+   there. The parts come out in that order — age, categories, verdict — and are given up in the other when the line runs
+   out: the categories' names go first, then the age, and the verdict stays, because it is the answer to the question the
+   softened picture just asked. Nothing is asked of the network here: every part reads what the app already kept. */
+static float report_band_at(const Item *it, float x, float y, int px, uint32_t col, int align, float maxW, int verdict) {
+  char ag[40], nm[240]; nm[0] = 0;
+  int known = parental_age_label(it ? it->id : NULL, ag, sizeof ag) >= 0 && ag[0];
+  int gs = verdict ? report_reason(it, nm, sizeof nm) : 0;
+  float sp = px * 0.9f, rw = gs ? text_width(nm, px, 700, 0.3f) : 0;
+  float aw = known ? text_width(ag, px, 700, 0.5f) : 0, tw = 0;
+  int nt = 3; for (;;) { tw = report_tags(it, 0, y, px, col, nt, 1, NULL);
+    int np = (aw > 0) + (tw > 0) + (rw > 0); if (!np) break;
+    if (maxW <= 0 || aw + tw + rw + sp * (np - 1) <= maxW) break;
+    if (nt > 0) { nt--; continue; }                       /* the categories' names give up their place, three down to none */
+    if (aw > 0) { aw = 0; continue; }                     /* then the number, which its card and its page both say */
+    break; }
+  int np = (aw > 0) + (tw > 0) + (rw > 0);
+  float tot = aw + tw + rw + (np > 1 ? sp * (np - 1) : 0);
+  if (maxW > 0 && tot > maxW) return 0;                   /* not even the verdict alone fits: the line is not drawn at all */
   float pen = align == ALIGN_RIGHT ? x - tot : align == ALIGN_CENTER ? x - tot / 2 : x;
-  if (aw) { text_draw(ag, pen, y, px, 700, WHITE_A(235), 0.5f, 0, ALIGN_LEFT); pen += aw + gap; }
-  if (tw) report_tags(it, pen, y, px, col, maxW, &tw);
+  if (aw) { text_draw(ag, pen, y, px, 700, WHITE_A(235), 0.5f, 0, ALIGN_LEFT); pen += aw + (tw || rw ? sp : 0); }
+  if (tw) { report_tags(it, pen, y, px, col, nt, 0, &tw); pen += tw + (rw ? sp : 0); }
+  if (rw) text_draw(nm, pen, y, px, 700, RGB(0xf0, 0xb9, 0x4a), 0.3f, 0, ALIGN_LEFT);   /* the guard speaks in its mark's colour */
   return tot; }
+
+/* Would that line have anything to say for this title? Its caller asks before laying its words out, so the line is
+   reserved and nothing it says lands on the description or the Play pill afterwards. */
+int report_band_need(const Item *it) {
+  if (!it || !it->id[0]) return 0;
+  const ParGuide *g = parental_known(it->id); if (g && g->n) return 1;
+  char ag[40]; if (parental_age_label(it->id, ag, sizeof ag) >= 0 && ag[0]) return 1;
+  char nm[240]; return report_reason(it, nm, sizeof nm); }
+
+float report_band(const Item *it, float x, float y, int px, uint32_t col, int align, float maxW) {
+  return report_band_at(it, x, y, px, col, align, maxW, 1); }
+
+float report_line(const Item *it, float x, float y, int px, uint32_t col, int align, float maxW) {
+  return report_band_at(it, x, y, px, col, align, maxW, 0); }   /* a title's own facts line: what is in it, not what was kept back */

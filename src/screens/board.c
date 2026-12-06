@@ -986,7 +986,17 @@ static void ci_desc_fit(const char *d, int *px, float *w, float *lh, int *n) { *
 #define CL_ART 120.0f
 static float play_h(int px);
 static int play_pill(Board *b);
-static float cl_desc_room(Board *b) { float metaH = text_line_height(META_PX) > 34 ? text_line_height(META_PX) : 34, top = HERO_Y + 14 + CL_ART + 20 + metaH + 12;
+/* the line the report's words need under a hero title's year and length: the age as its own country wrote it, the
+   categories its voters agreed on, and what the guard decided about its picture (ui/report.c). Home's hero, Discover's
+   face and Cinema's words all measure it before laying their words out, so the line is reserved and nothing it says
+   lands on the description or the Play pill. 0 when there is nothing to say for this title (no report kept, no card,
+   and the guard says nothing about it) */
+static float hero_rep_h(const Board *b, int px, float gap) {
+  const HeroView *v = &b->view;              /* the same titles the guard itself weighs here (guard_hero): a live channel is
+                                                never one of them, so it has no verdict to say and no age to show */
+  if (!b->heroSet || !v->id[0] || live_type(v->type) || !strcmp(v->id, LIVE_ALL_ID)) return 0;
+  return report_band_need(&b->viewIt) ? gap + text_line_height(px) : 0; }
+static float cl_desc_room(Board *b) { float metaH = text_line_height(META_PX) > 34 ? text_line_height(META_PX) : 34, top = HERO_Y + 14 + CL_ART + 20 + metaH + hero_rep_h(b, META_PX, 12) + 12;
   return (play_pill(b) ? rows_top(b) - 18 - play_h(26) - 12 : rows_top(b) - 14) - top; }
 static void cl_desc_fit(const char *d, float room, int *px, float *lh, int *n, const char **txt) { static const int P[3] = { 27, 24, 22 }; *txt = d; *n = 0; *px = 27; *lh = 27 * 1.45f; if (!d[0]) return;
   for (int i = 0; i < 3; i++) { float l = P[i] * 1.45f; int maxL = (int)(room / l); if (maxL < 1) continue; int m = text_wrap_count(d, HERO_W, maxL + 1, P[i], 400, 0); if (m <= maxL) { *px = P[i]; *lh = l; *n = m; return; } }
@@ -1137,7 +1147,8 @@ static void hero_draw_disc(Board *b, float a, float ta, float ma) {
      the logo takes what the line and the words leave (as large as that allows, by its area), and the block sits in the
      middle of it: no band left empty above or below */
   HeroView *v = &b->view; HeroLay *hl = hero_lay(b); int dl = hl->discDesc;
-  float metaH = text_line_height(META_PX) > 34 ? text_line_height(META_PX) : 34, textH = 16 + metaH + (dl ? 10 + dl * DD_LH : 0);
+  float rpH = hero_rep_h(b, META_PX, 12);               /* the report's own line under the facts, reserved (see cl_desc_room) */
+  float metaH = text_line_height(META_PX) > 34 ? text_line_height(META_PX) : 34, textH = 16 + metaH + rpH + (dl ? 10 + dl * DD_LH : 0);
   float top = spot ? TREND_Y + text_line_height(22) + 22 : TREND_Y, bot = spot ? ROWS_TOP - 30 : ROWS_TOP - 10, avail = bot - top - textH;
   float maxLogoH = avail < 90 ? 90 : avail > 210 ? 210 : avail;
   float lw = 0, lh = 0, headH; GLuint lt = 0; int drewLogo = logo_fit_area(v->logo, 100000, 760, maxLogoH, &lw, &lh, &lt);
@@ -1160,6 +1171,7 @@ static void hero_draw_disc(Board *b, float a, float ta, float ma) {
     if (drewLogo) sx_image(sk, lt, cx - lw / 2, y, lw, lh, 0, WHITE_A((int)(255 * b->logoIn.v * la)), 0, 0, 1, 1); } /* the name as text art moves across like a logo */
   gfx_opacity_pop(); gfx_opacity_push(a * ma);
   y += headH + 16; meta_draw_p(&hl->mp, cx, y, WHITE_A(255), ALIGN_CENTER); y += metaH;
+  if (rpH > 0) { report_band(&b->viewIt, cx, y + 12, META_PX, WHITE_A(210), ALIGN_CENTER, 1500); y += rpH; } /* (under the year and length: the age, the categories, and the guard's reason, centred with the rest of the face) */
   if (dl) text_draw_wrapped(v->desc, cx, y + 10, 1500, 2, DD_PX, 400, WHITE_A(204), 0, ALIGN_CENTER, DD_LH);
   gfx_opacity_pop(); gfx_offset_pop();
 }
@@ -1283,14 +1295,15 @@ static void progress_draw(float x, float y, float w, float p, float a) { if (p <
 static void ci_info(Board *b, float a, float ta, float ma) {
   HeroView *v = &b->view; HeroLay *hl = hero_lay(b); const Item *it = &b->viewIt; int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; float x = rtl ? SB_W - 48 : 48, W = 720;
   int chan = live_type(v->type), all = !strcmp(v->id, LIVE_ALL_ID), resume = it->cw && it->progress > 0, dn = 0, dpx = 24; float dw = W, dlh = 30; const char *dd = !chan && !all ? v->desc : ""; ci_desc_fit(dd, &dpx, &dw, &dlh, &dn);
-  float plH = play_pill(b) ? play_h(26) + 30 : 0, bot = ci_base() - 56, blk = dn * dlh + plH + (resume && !plH ? 20 : 0), dTop = bot - (blk > 30 ? blk : 30), fBase = dTop - 14, hBot = fBase - BL(28) - 28;
+  float plH = play_pill(b) ? play_h(26) + 30 : 0, bot = ci_base() - 56, rpH = hero_rep_h(b, 26, 8), blk = dn * dlh + plH + rpH + (resume && !plH ? 20 : 0), dTop = bot - (blk > 30 ? blk : 30), fBase = dTop - 14 - rpH, hBot = fBase - BL(28) - 28;
   gfx_opacity_push(a);
   float top; if (all) { gfx_opacity_push(ta); top = hBot - 112; livewall_word(x, top, 112, W, al); gfx_opacity_pop(); }
   else if (chan) { int nl = text_wrap_count(v->name, W, 2, 80, 800, -1.6f); if (nl < 1) nl = 1; top = hBot - nl * 80 * 1.04f; gfx_opacity_push(ta); text_draw_wrapped(v->name, x, top, W, 2, 80, 800, WHITE_A(255), -1.6f, al, 80 * 1.04f); gfx_opacity_pop(); } /* (a channel: its name is its logo) */
   else top = head_draw(b, x, hBot, 620, 150, 80, 2, ta);
   if (chan || all) { gfx_opacity_push(ta); chan_mark(v, x, top - 22 - 36, 1.0f, 0, 0); gfx_opacity_pop(); } /* (LIVE over the name) */
   gfx_opacity_push(ta); { float fy = fBase - BL(28), fw = facts_draw(b, &hl->mpL, x, fy, 28, WHITE_A(217), resume && plH ? W - 300 : W, 1);
-    if (resume && plH) progress_draw(rtl ? x - fw - 28 : x + fw + 28, fy + text_line_height(28) / 2.0f - 3, 240, it->progress, 1); } gfx_opacity_pop(); /* (Play from Home on: a resumed title's line after its time left, on the same line, leaving the pill its room) */
+    if (resume && plH) progress_draw(rtl ? x - fw - 28 : x + fw + 28, fy + text_line_height(28) / 2.0f - 3, 240, it->progress, 1);
+    if (rpH > 0) report_band(&b->viewIt, x, fy + BL(28) + 8, 26, WHITE_A(204), al, W); } gfx_opacity_pop(); /* (under the year and length line and above the description: the age its country wrote, the categories its voters agreed on, and in the guard's own words what it decided about the picture behind these — the room hero_rep_h reserved for it) (Play from Home on: a resumed title's line after its time left, on the same line, leaving the pill its room) */
   gfx_opacity_push(ma);
   if (dn) text_draw_wrapped(dd, x, dTop, dw, dn, dpx, 400, WHITE_A(232), 0, al, dlh); /* (whole: ci_desc_fit; a guarded title still tells its story, the guard keeps its picture back) */
   if (plH > 0) { gfx_opacity_pop(); play_line(b, it, x, bot - play_h(26), 26, ta, al); gfx_opacity_push(ma); } /* the pill and its hint under the description, always at the same place: their foot on the block's (the trailer: they stay with the title) */
@@ -1352,6 +1365,11 @@ static void hero_draw(Board *b) {
      never moves as the focus moves); the description takes the lines left above it */
   int pl = play_pill(b); float pTop = rows_top(b) - 18 - play_h(26);
   y += 20; meta_draw_p(&hl->mp, x, y, WHITE_A(255), align); y += metaH;
+  /* and under that line the report's own: the age as the title's country wrote it, what its voters say the title is
+     about, and in the guard's own words what it decided about the picture behind these words (ui/report.c). Reserved
+     above by hero_rep_h, so the description and the Play pill give it their room rather than the other way round. */
+  { float rpH = hero_rep_h(b, META_PX, 12);
+    if (rpH > 0) { report_band(&b->viewIt, x, y + 12, META_PX, WHITE_A(210), align, nameW); y += rpH; } }
   y += 12; { int px, n; float lh2; const char *dt; cl_desc_fit(v->desc, cl_desc_room(b), &px, &lh2, &n, &dt); if (n > 0) text_draw_wrapped(dt, x, y, nameW, n, px, 400, WHITE_A(204), 0, align, lh2); } /* (whole, as large as it fits above the pill) */ /* (Classic: as many lines as fit above the pill) */
   if (pl) { gfx_opacity_pop(); play_line(b, &b->viewIt, x, pTop, 26, ta, align); gfx_opacity_push(ma); }
   gfx_opacity_pop();
