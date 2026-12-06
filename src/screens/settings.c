@@ -350,7 +350,7 @@ static void build(void) {
        its own country wrote on it. Off, and the row says so with the numbers: the floor is the one rule that cannot be
        argued with those 107 labels, because the labels for exactly those titles were written from the same empty page the
        floor reads past — tests/guard/corpus/README.md keeps that reasoning, and the counting run prints the cost. */
-    set_s(&guardB[22], "guardUnknown", "Titles the guide says nothing about", "A title the guide has no answer for is judged by its own country's age: 15 gentle, 13 balanced, 12 strict. Measured: 5, 8 and 7 more cards kept back, none wanted by the labels", GUNKN, 2, "off"); guardB[22].sub = 1;
+    set_s(&guardB[22], "guardUnknown", "Titles the guide says nothing about", "A title the guide has no answer for is judged by the age its country wrote for it, the same number its card shows. 15 gentle, 13 balanced, 12 strict. Measured: 5, 8 and 7 more cards kept back, none wanted by the labels", GUNKN, 2, "off"); guardB[22].sub = 1;
     /* the titles kept out of the guard by hand, from their own card's menu (core/guard.c keeps them): a row that only
       says what is kept out, and its words are made again with the group (guard_layout) */
     set_s(&guardB[23], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[23].sub = 1; guardB[23].info = 1; guardB[23].raw = 1;

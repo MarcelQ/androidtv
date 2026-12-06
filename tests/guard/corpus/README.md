@@ -15,7 +15,7 @@ in the commit that added this file (`git log --oneline -- tests/guard/corpus`).
 | `src` | `cache`: the report came out of the app's own `files/data/cache/pg` on the TV. `catalog+report`: a Cinemeta catalog card whose report was asked from the same advisory API the app uses |
 | `name`, `genres`, `desc` | the card a person would have seen, as Cinemeta gives it — the summary is what the word packs are read over |
 | `lv` | the report's five category levels in the guard's order (sexuality, violence, profanity, drugs, frightening), 0 none, 1 mild, 2 moderate, 3 severe — the same numbers the app weighed |
-| `cert` | IMDb's own age rating for this title, read down to one estimate: `cc` the country it was taken from (the device's, then the English-speaking ones, then its neighbours), `lab` the label as written ("R", "16", "Tous publics"), `age` that label as an age, `weak` when the entry is a home-video, streaming or self-applied rating rather than the board's, `n` how many countries IMDb lists, `max` the highest age any of them wrote, `min` the lowest, and `alts` what the US and the UK said when neither of them is the estimate. Absent, or `age` -1, when no country's label could be read. |
+| `cert` | IMDb's own age rating for this title, read down to one estimate: `cc` the country it was taken from (the device's, then the English-speaking ones, then its neighbours), `lab` the label as written ("R", "16", "Tous publics"), `age` that label as an age, `weak` when the entry is a home-video, streaming or self-applied rating rather than the board's, or when that same country wrote several readable ages (the estimate is that country's **highest** readable age either way), `n` how many countries IMDb lists, `max` the highest age any of them wrote, `min` the lowest, and `alts` what the US and the UK said when neither of them is the estimate. Absent, or `age` -1, when no country's label could be read. |
 | `pgv` | the report's own vote counts, five lists of four in the report's own order (`none, mild, moderate, severe`) — an empty list for a category the answer does not name. The level in `lv` is the plurality of one of these lists. |
 | `pgt` | up to four of the guide's own sentences per category, cut inside 200 characters and 1500 bytes per title — the only description of *what is in a title* this source gives in words |
 | `guard` | **the label**: the least strictness at which this title's art should be kept back. 0 gentle, 1 balanced, 2 strict, 3 never |
@@ -110,23 +110,45 @@ the report settled on against the age the title's own country wrote:
 | the report's strongest level | 0-7 | 12 | 13 | 15-16 | 17 or more |
 |---|---|---|---|---|---|
 | no level at all | 4 | 0 | 3 | 2 | 3 |
-| mild | 22 | 0 | 9 | 3 | 2 |
-| moderate | 3 | 0 | 16 | 6 | 4 |
-| severe | 0 | 1 | 1 | 20 | 6 |
+| mild | 20 | 0 | 11 | 3 | 2 |
+| moderate | 3 | 0 | 17 | 4 | 5 |
+| severe | 0 | 1 | 1 | 19 | 7 |
+
+(The columns add to 105, which is every title with a certificate. Read again on 2026-12-06, when the cards were asked a
+second time and the estimate began to be read the way `core/parental.c` reads it — see the note under the table above.)
 
 That table is the whole argument about what a certificate may do. A severe report sits at 15 or over 26 times out of 28 and
 never at 7 or under: a grown-up certificate corroborates a report, and a certificate of that size is allowed to lift one to
-settled. A certificate of 7 or under is the opposite signal: 25 of its 29 titles have a report of mild or moderate — the
+settled. A certificate of 7 or under is the opposite signal: 23 of its 27 titles have a report of mild or moderate — the
 crowd calling a children's film mild — and those are most of what the strict pass blurs today. A certificate of 13 is no
-signal at all (22 mild, 16 moderate, 3 nothing), so it must not be read as reassurance. **There is not one certification
-threshold but three**: 15 or over corroborates, 7 or under contradicts, and in between it says nothing about any category.
+signal at all (11 mild, 17 moderate, 3 that settled nothing, 1 severe), so it must not be read as reassurance. **There is
+not one certification threshold but three**: 15 or over corroborates, 7 or under contradicts, and in between it says
+nothing about any category.
 
 `collect.py`'s `cert_age` is deliberately the same table as `core/rating.c`'s `rating_age`, plus the few certificate-card
 labels IMDb uses that TMDB never showed that program ("Tous publics", Australia's and New Zealand's `M`, Argentina's
 `ATP`): when one table changes the other changes with it, and the certification columns of the counting run are the test
 that it did. A country that wrote several entries — "most episodes 16", "some episodes 18", an edited print, an older
 reading — is read at its **highest** age, and an entry marked self-applied, streaming, home-video, cut or edited is kept
-but marked `weak`: a suggestion rather than what the board decided.
+but marked `weak`: a suggestion rather than what the board decided. `weak` also says **this country did not say one thing**:
+several readable ages from one country is a title whose rating moved, and the number on the card is argued about.
+
+**Both of those were re-read on 2026-12-06, and it is worth being exact about why.** The app's own picker had been written
+the other way round — the country's *unqualified* entry first, and its highest age only among those — which contradicted
+the sentence above and picked the politest number available. *A Christmas Story* carries a 1979 US card reading "PG" with
+later US entries reading higher, so the old rule handed the guard a 7 for a title its own country later sent at 13, and
+the age chip now draws that 7 out for anyone to see. `cert_best` (core/parental.c) and `api_cert`'s `best` (here) now
+state one rule, the one written above; the 107 certifications were asked again through the same mirror with
+`collect.py --certs-only --refresh-certs --cc US` so the stored estimates are read by that rule rather than the old one.
+What moved: the readable count is still **105 of 107** with the same two titles holding no certificates at all, the
+countries the estimates came from are now US, PL, AR and SG (they were US, GB, PL, SG), and `weak` is **35** where it was
+3 — the new half of its meaning, not 32 new streaming ratings. What did not move is the point of doing it in the open:
+the counting run's shipped verdicts are the same card for card at all three strictnesses (28 / 5 / 0, 57 / 5 / 0,
+63 / 6 / 0), and so are the floor's with the row on (33 / 10 / 0, 65 / 13 / 0, 70 / 13 / 0) and the two rejected
+`certyoung` settings (at 7: 55 / 5 / 2 at a balanced look, with 2 cards lost at their own level; at 12: a card missed at
+the gentle look, which this test is never allowed to do). A certificate reading can be wrong about a title and still
+change nothing: that is what the guard's ordering — report first, certificate as corroboration and as the floor only —
+is for.
 
 ## What a report is made of: the votes and the sentences
 

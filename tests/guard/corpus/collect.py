@@ -174,19 +174,23 @@ def api_cert(tt, cc):
         if not cc2 or not lab: continue
         ent.append((cc2, lab, cert_age(cc2, lab), 1 if any(w in at for w in WEAK) else 0))
     if not ent: return {"cc": "", "lab": "", "age": -1, "weak": 0, "n": 0, "max": -1, "min": -1, "alts": []}
-    def best(c2):                                   # the surest entry of one country: its own board's, and the highest age
-        cand = [e for e in ent if e[0] == c2]
-        strong = [e for e in cand if not e[3]] or cand
-        known = [e for e in strong if e[2] >= 0]
-        if not known: return None
-        return max(known, key=lambda e: e[2])
+    def best(c2):                                   # the highest readable age a country wrote down, weak entries included:
+                                                    # "the surest entry first" would take a 1979 cinema card over the
+                                                    # higher one the same country wrote later for the video release, and
+                                                    # hand the guard a child's age for a grown-up title. What the entry
+                                                    # was is said with weak instead of deciding which card is believed —
+                                                    # the same rule core/parental.c's cert_best() implements.
+        cand = [e for e in ent if e[0] == c2 and e[2] >= 0]
+        if not cand: return None
+        p = max(cand, key=lambda e: e[2])
+        return (p[0], p[1], p[2], 1 if (p[3] or len(set(e[2] for e in cand)) > 1) else 0)
     want = [cc.upper()] + [c for c in CERT_CC if c != cc.upper()]
     pick, pcc = None, ""
     for c2 in want:
         p = best(c2)
         if p: pick, pcc = p, c2; break
     if not pick:                                    # nothing any of those countries settled: the highest age anywhere
-        known = [e for e in ent if e[2] >= 0 and not e[3]] or [e for e in ent if e[2] >= 0]
+        known = [e for e in ent if e[2] >= 0]
         if known: pick = max(known, key=lambda e: e[2]); pcc = pick[0]
     strong = [e[2] for e in ent if not e[3] and e[2] >= 0]
     allk = [e[2] for e in ent if e[2] >= 0]
@@ -231,14 +235,17 @@ def write(out, rec):
     with open(os.path.join(out, rec["tt"] + ".json"), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
 
-def certs_for(out, tts, cc, adb=None, device=None):
-    """the certification estimate for each title, asked one at a time with a pause; the files stand when it fails"""
+def certs_for(out, tts, cc, adb=None, device=None, refresh=False):
+    """the certification estimate for each title, asked one at a time with a pause; the files stand when it fails.
+       refresh=True re-asks the titles that already have one: IMDb's certificate cards move (a 1979 cinema card, a later
+       video card for the same film, a country joining the list), and when the reading rule changes the stored estimate
+       has to be read again by the new rule or the corpus measures a rule the app no longer uses."""
     got = unk = miss = 0
     for i, tt in enumerate(tts):
         p = os.path.join(out, tt + ".json")
         if not os.path.isfile(p): continue
         with open(p, encoding="utf-8") as f: rec = json.load(f)
-        if rec.get("cert"): got += 1; continue                      # already there: this run does not re-ask
+        if rec.get("cert") and not refresh: got += 1; continue       # already there: this run does not re-ask
         c = api_cert(tt, cc)
         if c is None: time.sleep(1.5); c = api_cert(tt, cc)         # a lost request is not an empty answer
         if c is None:
@@ -287,6 +294,7 @@ def main():
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--cc", default=None, help="the country to read the certification for (default: the device's)")
     ap.add_argument("--certs-only", action="store_true", help="only add the cert field to the files as they stand")
+    ap.add_argument("--refresh-certs", action="store_true", help="with --certs-only: ask again for the titles that already have a certification, because the mirror's cards or the reading rule moved")
     ap.add_argument("--pg-only", action="store_true", help="only add the report's vote counts and sentences to the files as they stand")
     a = ap.parse_args()
     if not os.path.isdir(a.out): os.makedirs(a.out)
@@ -300,8 +308,10 @@ def main():
     if a.certs_only:
         tts = sorted(f[:-5] for f in os.listdir(a.out) if re.match(r"^tt\d{6,}\.json$", f))
         cc = (a.cc or device_cc(a.adb, a.device)).upper()
-        print("adding the certification to %d titles as they stand (no report, no card is re-asked)" % len(tts))
-        certs_for(a.out, tts, cc)
+        print("%s the certification of %d titles as they stand (no report, no card is re-asked)%s" %
+              ("re-reading" if a.refresh_certs else "adding", len(tts),
+               "" if a.cc else " -- asked from the device for its country, so pass --cc to keep it off the network"))
+        certs_for(a.out, tts, cc, refresh=a.refresh_certs)
         return 0
 
     cache = pull_cache(a.adb, a.device)

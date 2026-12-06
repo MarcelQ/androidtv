@@ -196,15 +196,20 @@ static int cert_weak(const cJSON *x) {
     for (size_t i = 0; i < sizeof CERT_WEAK / sizeof CERT_WEAK[0]; i++) if (strcasestr(s, CERT_WEAK[i])) return 1; }
   return 0; }
 
-/* the surest card of one country: its own board's rather than a streaming or self-applied one, and the highest age among
-   what this table can read (an age is only ever asked for as a floor, so the highest readable reading is the safe one) */
+/* The highest readable age a country wrote down, weak entries included, and `weak` set when that entry is one or when the
+   country's own entries disagree. Taking a non-weak card first would be the wrong politeness: A Christmas Story carries a
+   US board card of 1979 reading "PG" and later US entries reading higher, and the older one is the only unqualified entry
+   of the three — so "the surest entry, then the highest age" hands the guard a 7 for a title the same country later sent
+   at 13, and the age chip on its card says so out loud. An age is asked for as a floor and shown as a fact, so the highest
+   reading of the country is the honest one; what the entry was (board, streaming, an edited print) is said beside it
+   instead of deciding which card is believed. This is also the rule the corpus states (tests/guard/corpus/README.md:
+   "read at its highest age, and an entry marked self-applied, streaming, home-video, cut or edited is kept but marked
+   weak"), so the app and the measurement read the same card. */
 static int cert_best(const Card *cd, int n, const char *cc2) {
   int pick = -1;
-  for (int round = 0; round < 2 && pick < 0; round++)
-    for (int i = 0; i < n; i++) {
-      if (strncasecmp(cd[i].cc, cc2, 2) || cd[i].age < 0) continue;
-      if ((round == 0) != (cd[i].weak == 0)) continue;
-      if (pick < 0 || cd[i].age > cd[pick].age) pick = i; }
+  for (int i = 0; i < n; i++) {
+    if (strncasecmp(cd[i].cc, cc2, 2) || cd[i].age < 0) continue;
+    if (pick < 0 || cd[i].age > cd[pick].age) pick = i; }
   return pick; }
 
 static void cert_path(const char *id, char *out, size_t cap) { snprintf(out, cap, "%s/cache/cert/%s", store_data_dir(), id); }
@@ -261,12 +266,19 @@ static void on_cert(int st, const unsigned char *body, size_t len, void *ud) {
   if ((pick = cert_best(cd, n, own)) < 0)
     for (size_t i = 0; i < sizeof CERT_CC / sizeof CERT_CC[0] && pick < 0; i++)
       if (strncasecmp(CERT_CC[i], own, 2)) pick = cert_best(cd, n, CERT_CC[i]);
-  if (pick < 0) {                                                          /* nothing any of those countries settled on: the highest age anywhere, its own board's entry first */
-    for (int round = 0; round < 2 && pick < 0; round++)
-      for (int i = 0; i < n; i++) if (cd[i].age >= 0 && (round == 0) == (cd[i].weak == 0) && (pick < 0 || cd[i].age > cd[pick].age)) pick = i; }
-  if (pick >= 0) { c.age = cd[pick].age; c.weak = cd[pick].weak; snprintf(c.cc, sizeof c.cc, "%.3s", cd[pick].cc); snprintf(c.lab, sizeof c.lab, "%.23s", cd[pick].lab); }
+  if (pick < 0) {                        /* none of those countries has a readable card: the highest readable age anywhere,
+                                            a weak entry included — the same reason as in cert_best, and the entry's own
+                                            kind is said with weak rather than chosen round to hide it */
+    for (int i = 0; i < n; i++) if (cd[i].age >= 0 && (pick < 0 || cd[i].age > cd[pick].age)) pick = i; }
+  if (pick >= 0) { c.age = cd[pick].age; c.weak = cd[pick].weak; snprintf(c.cc, sizeof c.cc, "%.3s", cd[pick].cc); snprintf(c.lab, sizeof c.lab, "%.23s", cd[pick].lab);
+    /* weak also means the country itself did not say one thing: several readable ages from one board card to another is
+       a title whose rating moved (a 1979 cinema card, a later video card, an edited print), and a person reading the age
+     on the card is entitled to know the number behind it was argued about. */
+    int chi = -1, clo = -1;
+    for (int i = 0; i < n; i++) if (!strncasecmp(cd[i].cc, c.cc, 2) && cd[i].age >= 0) { if (chi < cd[i].age) chi = cd[i].age; if (clo < 0 || cd[i].age < clo) clo = cd[i].age; }
+    if (chi > clo) c.weak = 1; }
   fprintf(stderr, "[parental] %s certificates: status %d, %d countries, age %d%s%s%s\n", a->id, st, n, c.age,
-    c.age >= 0 ? " from " : "", c.age >= 0 ? c.cc : "", c.age >= 0 && c.weak ? " (a self-applied or streaming entry)" : "");
+    c.age >= 0 ? " from " : "", c.age >= 0 ? c.cc : "", c.age >= 0 && c.weak ? " (a streaming, self-applied or re-cut entry, or that country wrote several ages)" : "");
   CKept k; memset(&k, 0, sizeof k); snprintf(k.id, sizeof k.id, "%s", a->id); k.c = c; k.have = 1;
   if (st == 200) { ckeep_add(&k); cert_write(a->id, &k); }                 /* (a failure is not kept: asked again next time) */
   for (CAsk **pp = &cflying; *pp; pp = &(*pp)->next) if (*pp == a) { *pp = a->next; break; }
