@@ -288,7 +288,15 @@ static void guard_layout(void) {
   char nm[150]; int k = guard_skip_names(nm, sizeof nm); /* what is kept out by hand, read again with the group */
   if (k > 0) { char c[8]; snprintf(c, sizeof c, "%d", k); snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s  \xc2\xb7  %s", T1("{n} kept", "n", c), nm); }
   else snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s", T("None so far. Hold OK on a title's card and its menu keeps that one out, picture and all"));
+  /* and the row that clears both lists, with the numbers it would clear: its hint, then the counts, so the decision is
+     made looking at what it is worth (a title shown clear is this run's doing; a title kept out has been kept out since) */
+  { int sc = 0, ko = 0; guard_reset_counts(&sc, &ko); char cb[80];
+    if (sc + ko > 0) { char a[8], c[8]; snprintf(a, sizeof a, "%d", sc); snprintf(c, sizeof c, "%d", ko);
+      snprintf(cb, sizeof cb, "%s, %s", T1("{n} shown clear", "n", a), T1("{n} kept out", "n", c)); }
+    else snprintf(cb, sizeof cb, "%s", T("Nothing set aside yet"));
+    snprintf(guardB[25].ds, sizeof guardB[25].ds, "%s  \xc2\xb7  %s", T("Resets every title you showed clear or kept out; your rules are untouched"), cb); }
   for (int i = 0; i < 24; i++) guardS[n++] = guardB[i];
+  guardS[n++] = guardB[25];
   set_count(guardS, n);
 }
 static void usb_row(void) {
@@ -344,7 +352,7 @@ static void build(void) {
      write the same store keys, and both do it live; on a face with no Home Studio to open, the mode's row stays here
      (guard_layout), so no key is ever reachable in only one place. guardB's places: 0 strictness, 1 the packs' words,
      2 titles the guide is silent on, 3 naming the reasons, 4..8 the guide's categories, 9..15 the theme packs,
-     16..22 the blocked genres, 23 the titles kept out by hand, 24 the mode (shown only where there is
+     16..22 the blocked genres, 23 the titles kept out by hand, 25 starting again, 24 the mode (shown only where there is
      no Home Studio to open it in).
      Continue Watching, the library and live channels are never guarded; OK always opens a guarded title (a blurred one it
      first shows clear). */
@@ -370,6 +378,11 @@ static void build(void) {
     /* the titles kept out of the guard by hand, from their own card's menu (core/guard.c keeps them): a row that only
       says what is kept out, and its words are made again with the group (guard_layout) */
     set_s(&guardB[23], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[23].grp = GH_SET; guardB[23].info = 1; guardB[23].raw = 1;
+    /* start again: those two lists emptied — every title the person showed clear, and every one they kept out — and the
+       guard's verdicts weighed again from the rules alone. Its own counts are written with the group (guard_layout), so
+       the row always says what pressing it would clear today. What it does not clear is the reason anyone needed it:
+       every rule on this page is left exactly as it was found. */
+    set_act(&guardB[25], "__gres", "Start again — show every title under the guard again", "Resets every title you showed clear or kept out; your rules are untouched"); guardB[25].sub = 1;
     set_s(&guardB[24], "guardMode", "Guard mode", "Blur a guarded title's picture, or take its card away; its page and playing stay open. OK on a blurred card shows it first. In Hide, Discover keeps a line of how many it hid: that leads back here", GMODE, 3, "off");
   }
   set_s(&lookAcc, "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, look_def("accent")); /* first, right under its picture */
@@ -538,7 +551,7 @@ static float right_w(const Setting *o, int focused) { /* what sits right of the 
 #define DS_PX 26     /* a setting's description: 26 px on 34 px lines, at most 3 lines */
 #define DS_LH 34.0f
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
-static int keep_ds(const Setting *o) { return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") || !strcmp(o->k, "__tserver") || !strcmp(o->k, "__homeEdit") || !strcmp(o->k, "__pstudio") || !strcmp(o->k, "__gskip") || (!strncmp(o->k, "adOn_", 5) && !strcmp(store_get(o->k, "true"), "false")); } /* (Home Studio: its one line under it; the guard's kept-out titles: their names, where they are kept out; an addon switched off: whose it is off for) */
+static int keep_ds(const Setting *o) { return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") || !strcmp(o->k, "__tserver") || !strcmp(o->k, "__homeEdit") || !strcmp(o->k, "__pstudio") || !strcmp(o->k, "__gskip") || !strcmp(o->k, "__gres") || (!strncmp(o->k, "adOn_", 5) && !strcmp(store_get(o->k, "true"), "false")); } /* (Home Studio: its one line under it; the guard's kept-out titles: their names, where they are kept out; the guard's start again: what it clears and how much of it; an addon switched off: whose it is off for) */
 static int ds_lines(const Setting *o) { if (!o->ds[0] || !keep_ds(o)) return 0; int n = text_wrap_count(o->raw ? o->ds : T(o->ds), CLW - 48 - right_w(o, 0), 3, DS_PX, 400, 0); return n < 1 ? 1 : n; }
 static unsigned hash_s(const char *s, unsigned h) { while (*s) h = h * 31 + (unsigned char)*s++; return h; }
 /* what a row draws beside its words, measured once: again when the layout is redone, its value or the language
@@ -691,6 +704,9 @@ static int key(int k) {
       if (!strcmp(op->k, "__lookList")) { lookList = 1; play_layout(); S.idx = 0; S.dirty = 1; return 1; } /* the plain list, in place (Back: the two rows again) */
       if (!strcmp(op->k, "__pstudio")) { pstudio_open(PSTUDIO_SUBS); return 1; } /* over Settings, on this page's stop; closing: this row again */
       if (!strcmp(op->k, "__homeEdit")) { resumeAt.on = 1; resumeAt.cat = S.cat; resumeAt.idx = S.idx; homeedit_open_home(); return 1; }
+      if (!strcmp(op->k, "__gres")) { int n = guard_start_again(); char c[8]; snprintf(c, sizeof c, "%d", n); extern void board_guard_changed(void);
+        board_guard_changed(); play_layout(); S.dirty = 1; /* the boards weigh their cards again with nothing set aside, and this page's counts are made again */
+        toast(n ? T1("Started again: {n} titles are under the guard again", "n", c) : T("Nothing was set aside, so there was nothing to reset"), 2500, NULL); return 1; } /* (their two lists empty; every rule as it was) */
       if (!strcmp(op->k, "__traktUnlink")) { scrobble_unlink(); board_invalidate(); trakt_relayout(); toast(T("Trakt is disconnected"), 2000, NULL); return 1; }
       if (!strcmp(op->k, "__sync")) sync_now(); else if (!strcmp(op->k, "__logs")) logcard_show(); else if (!strcmp(op->k, "__guide")) welcome_show_guide();
       else if (!strcmp(op->k, "__support")) { if (welcome_github_url()[0]) { supWant = !supWant; tween_to(&supK, (float)supWant, 0.5f, EASE_IN_OUT); orbs_pulse(supWant ? ORB_RIGHT : ORB_LEFT, 0.6f); } } /* the other code, turned over */ else if (!strcmp(op->k, "__upd")) update_install(); else if (!strcmp(op->k, "__check")) { if (update_state() != UPD_CHECKING) toast(T("Checking for updates…"), 1500, NULL); update_check(1); } else if (!strcmp(op->k, "__discord")) discord_card(); else if (!strcmp(op->k, "__logout")) logout(); return 1; } /* (only Log out signs out: a row with no action of its own does nothing) */

@@ -434,6 +434,28 @@ int main(void) {
     Item it3 = mk("Heat Week III", "Two crews race their trucks through the city.", "Drama");
     CHECK(guard_check(&it3, &two, &g, NULL) == 1); guard_reveal(it3.id);    /* asked to see this one: its art is back, so nothing needs explaining */
     CHECK(guard_reasons(&it3, &two, &g, why, 8) == 0); }
+  /* --- start again: the person's own two lists emptied, every rule left where it was (core/guard.c's
+         guard_start_again, Settings > General > Content guard's row). The tables are the running app's, so what the
+         tests above left in them is counted too: the counts are read before and after, not hard-coded. --- */
+  { ParGuide sev = pgsevere(PG_VIOLENCE, PG_SEVERE);
+    GuardConf g = cf(1, 0);
+    int bsc = 0, bko = 0; guard_reset_counts(&bsc, &bko);
+    Item out1 = mk("Red Circuit", "Two crews race their trucks through the city.", "Drama");
+    CHECK(verdict(&out1, &sev, &g) == 1);
+    guard_skip_set(out1.id, "Red Circuit", 1);
+    CHECK(verdict(&out1, &sev, &g) == 0);                                   /* kept out by hand: no card of it is ever kept back */
+    Item clear1 = mk("Blue Rally", "Two crews race their trucks through the city.", "Drama");
+    CHECK(guard_check(&clear1, &sev, &g, NULL) == 1); guard_reveal(clear1.id);
+    CHECK(guard_reveal_at(clear1.id) != 0);                                 /* shown clear: its card draws its picture again */
+    int sc = -1, ko = -1; guard_reset_counts(&sc, &ko);
+    CHECK(sc == bsc + 1 && ko == bko + 1);                                  /* its row says, before anyone presses it, what pressing it clears */
+    CHECK(guard_start_again() == sc + ko);                                  /* both lists let go */
+    guard_reset_counts(&sc, &ko); CHECK(sc == 0 && ko == 0);
+    CHECK(verdict(&out1, &sev, &g) == 1);                                   /* back inside the guard: the rules speak for it again */
+    CHECK(guard_reveal_at(clear1.id) == 0);                                 /* its shown clear is gone: the card keeps its picture back */
+    CHECK(guard_check(&clear1, &sev, &g, NULL) == 1);
+    CHECK(!strcmp(store_get("guardSkip", "?"), ""));                        /* the store's own list emptied, and nothing else in the store moved: the rules are not part of a reset */
+    CHECK(guard_start_again() == 0); }                                      /* pressed again: nothing left to clear, and nothing to say about it */
   printf("guard: ok\n");
   printf("%d failure(s)\n", fails);
   return fails ? 1 : 0;

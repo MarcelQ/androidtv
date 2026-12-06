@@ -583,3 +583,27 @@ int guard_ask_open(const Item *it, const ParGuide *pg) {
   guard_reveal(it->id);
   fprintf(stderr, "[guard] %s — %s — shown clear: it opens as any other\n", it->id, w == GUARD_W_NONE ? "the rules" : guard_why_name(w));
   return 1; }
+
+/* ---- start again: the person's own two lists, empty again ----
+   A guard that has been running for a while collects a person's answers: every card they pressed through to see clearly,
+   and every title they kept out of it from that title's own menu. Those two lists are theirs, not the guard's, and they
+   are the only thing this clears — the strictness, the categories, the word packs, the genres and the age rule are
+   written by their hand somewhere else and are not touched here. Afterwards the guard says what it said the day it was
+   switched on: every title's picture is kept back again by the rules alone, and every verdict is weighed again with
+   nothing set aside. Shown-clear lives in this run of the app (a card pressed through is a thing you did on this sofa);
+   kept-out is kept in the store and comes back with the account, which is exactly why the row is worth having. */
+static int gr_count(void) { int n = 0; for (int i = 0; i < GRn; i++) if (GR[i].id[0]) n++; return n; }
+
+void guard_reset_counts(int *shownClear, int *keptOut) { /* what the row is about to clear, so it can say so first */
+  gs_sync();
+  if (shownClear) *shownClear = gr_count();
+  if (keptOut) *keptOut = GSn; }
+
+int guard_start_again(void) {
+  gs_sync();
+  int shown = gr_count(), kept = GSn;
+  memset(GR, 0, sizeof GR); GRn = GRpos = 0;                          /* every card pressed through, pressed through no longer */
+  GSn = 0; gsAt = 0; GSR[0] = 0; store_set("guardSkip", ""); gsGen++; /* every title kept out by hand is back inside the guard */
+  memset(GC, 0, sizeof GC); GCn = GCpos = 0;                          /* and every verdict is made again, with nothing set aside */
+  fprintf(stderr, "[guard] start again: %d shown clear and %d kept out let go; its rules are untouched\n", shown, kept);
+  return shown + kept; }

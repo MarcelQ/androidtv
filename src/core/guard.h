@@ -100,6 +100,14 @@ int  guard_never(const char *id);                         /* this title kept out
 void guard_skip_set(const char *id, const char *name, int on); /* out of the guard, or back in it */
 int  guard_skip_names(char *out, size_t cap);
 
+/* "Start again": the person's two lists emptied — every title they showed clear (this run of the app keeps those) and
+   every one they kept out of the guard by hand (the store keeps those) — and every verdict weighed again. Nothing else
+   is touched: the strictness, the categories, the word packs, the blocked genres and the age rule are rules, not answers,
+   and they stay exactly as they are. guard_reset_counts asks how much there is to clear (either count may be NULL), so
+   the row can say it before it happens; guard_start_again clears it and returns how many titles were let go. */
+void guard_reset_counts(int *shownClear, int *keptOut);
+int  guard_start_again(void);
+
 /* the content guard's packs, read once from the asset (assets/guard_themes.json), the built-in words
    beside them: the asset's list is fuller, and the app reads English labels and translates at the draw */
 void guard_init(const char *assetDir);
