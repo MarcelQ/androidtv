@@ -112,7 +112,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 13
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[9], audL[9], guardB[28], guardS[28], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[9], audL[9], guardB[30], guardS[30], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10]; /* guard's two arrays sized past the age-legend row (guardB[28]) — a too-small array here walks over whatever static sits next (it did: the legend row vanished and a neighbour's words showed in its place) */
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
