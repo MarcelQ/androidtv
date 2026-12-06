@@ -19,4 +19,14 @@ const char *rating_cc(void);
 const Rating *rating_known(const char *id);
 /* a certification as an age: 0 all ages, 7, 12, 13, 16, 18...; -1 when it says none we can read */
 int rating_age(const Rating *r);
+/* the letter labels rating_age reads, with the age each one means — the same table rating_age weighs with, kept where
+   it can be shown: Settings > General > Content guard > "What the age labels mean" prints these words to the person, so
+   what they are told a label means and what the guard's age rule takes it to mean are the same rows, not two lists that
+   can drift apart (tests/labels weighs every row both ways) */
+typedef struct { const char *lab; int age; } RateLab;
+const RateLab *rating_labs(int *n);
+/* a board whose label is a number (PEGI, FSK, CNC, ClassInd, most of Asia and Latin America): rating_age reads the
+   digits, so no table entry is needed and the legend says so in one line instead of pretending to know which board
+   wrote the card. 1 when the label is only digits */
+int rating_lab_numeric(const char *lab);
 #endif

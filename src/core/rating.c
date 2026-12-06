@@ -107,18 +107,27 @@ void rating_get(const char *type, const char *id, RatingCb cb, void *ud) {
   char p[64]; snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", a->id);
   if (!tmdb_request(p, on_find, a)) wiki(a);
 }
-/* a certification as an age: digits as they are (12, 16), letters by what they mean in their country */
+/* a certification as an age: digits as they are (12, 16), letters by what they mean in their country. The letter table
+   is the one below, kept where the legend can read it too: what a person is told a label means and what the guard's age
+   rule weighs it as come from the same rows (tests/labels weighs them against each other) */
+static const RateLab RATE_LAB[] = { { "G", 0 }, { "TV-G", 0 }, { "TV-Y", 0 }, { "U", 0 }, { "L", 0 }, { "AL", 0 }, { "TP", 0 }, { "A", 0 }, { "T", 0 }, { "KN", 0 }, { "S", 0 },
+  { "PG", 7 }, { "TV-PG", 7 }, { "TV-Y7", 7 }, { "TV-Y7-FV", 7 }, { "PG-13", 13 }, { "TV-14", 13 }, { "12A", 12 }, { "R", 16 }, { "NC-17", 18 }, { "TV-MA", 18 }, { "X", 18 },
+  /* the words IMDb's certificate cards write that no rating agency's abbreviation table covers: "for all" in three
+     more countries, and the ones whose letter is not an age (a bare "M" is left out of purpose: Australia reads it 15
+     and New Zealand 16, so core/parental.c reads that one by its country) */
+  { "Tous publics", 0 }, { "LIVRE", 0 }, { "BTL", 0 }, { "AA", 0 }, { "ATP", 0 }, { "APT", 0 } };
+const RateLab *rating_labs(int *n) { /* the letters this reads, and the age each means: the table rating_age below weighs with */
+  static RateLab out[sizeof RATE_LAB / sizeof RATE_LAB[0]]; static int built;
+  if (!built) { built = 1; for (size_t i = 0; i < sizeof RATE_LAB / sizeof RATE_LAB[0]; i++) { out[i].lab = RATE_LAB[i].lab; out[i].age = RATE_LAB[i].age; } }
+  if (n) *n = (int)(sizeof RATE_LAB / sizeof RATE_LAB[0]);
+  return out; }
+int rating_lab_numeric(const char *lab) { /* a board whose label is its age: "12", "16", "18" */
+  return lab && *lab && strspn(lab, "0123456789") == strlen(lab); }
 int rating_age(const Rating *r) {
   const char *s = r ? r->rating : ""; if (!*s) return -1;
-  if (strspn(s, "0123456789") == strlen(s)) return atoi(s);
+  if (rating_lab_numeric(s)) return atoi(s);
   if (!strcasecmp(s, "ALL")) return 0;
-  static const struct { const char *c; int age; } M[] = { { "G", 0 }, { "TV-G", 0 }, { "TV-Y", 0 }, { "U", 0 }, { "L", 0 }, { "AL", 0 }, { "TP", 0 }, { "A", 0 }, { "T", 0 }, { "KN", 0 }, { "S", 0 },
-    { "PG", 7 }, { "TV-PG", 7 }, { "TV-Y7", 7 }, { "TV-Y7-FV", 7 }, { "PG-13", 13 }, { "TV-14", 13 }, { "12A", 12 }, { "R", 16 }, { "NC-17", 18 }, { "TV-MA", 18 }, { "X", 18 },
-    /* the words IMDb's certificate cards write that no rating agency's abbreviation table covers: "for all" in three
-       more countries, and the ones whose letter is not an age (a bare "M" is left out of purpose: Australia reads it 15
-       and New Zealand 16, so core/parental.c reads that one by its country) */
-    { "Tous publics", 0 }, { "LIVRE", 0 }, { "BTL", 0 }, { "AA", 0 }, { "ATP", 0 }, { "APT", 0 } };
-  for (size_t i = 0; i < sizeof M / sizeof M[0]; i++) if (!strcasecmp(s, M[i].c)) return M[i].age;
+  for (size_t i = 0; i < sizeof RATE_LAB / sizeof RATE_LAB[0]; i++) if (!strcasecmp(s, RATE_LAB[i].lab)) return RATE_LAB[i].age;
   int n = 0; for (const char *p = s; *p; p++) if (*p >= '0' && *p <= '9') { n = atoi(p); break; } /* "-12", "12+", "M/16": its number */
   return n > 0 && n <= 21 ? n : -1;
 }

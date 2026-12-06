@@ -42,6 +42,7 @@
 #include "ui/qrcard.h"
 #include "core/update.h"
 #include "screens/logcard.h"
+#include "screens/agelabel.h"
 #include "screens/welcome.h"
 #include "ui/qr.h"
 #include "ui/support.h"
@@ -297,6 +298,7 @@ static void guard_layout(void) {
   for (int i = 16; i <= 22; i++) guardS[n++] = guardB[i];              /* the genres kept away */
   if (only) guardS[n++] = guardB[24];                                   /* how you see it: this face's mode (a studio face shows it there) */
   guardS[n++] = guardB[3];                                              /* and whether a kept-back card names its reasons */
+  guardS[n++] = guardB[28];                                             /* and the legend of the age marks on a card: opens the card, changes nothing */
   guardS[n++] = guardB[23]; guardS[n++] = guardB[27]; guardS[n++] = guardB[26]; guardS[n++] = guardB[25]; /* your own titles: kept out, hidden, watched, and starting again */
   char nm[150]; int k = guard_skip_names(nm, sizeof nm); /* what is kept out by hand, read again with the group */
   if (k > 0) { char c[8]; snprintf(c, sizeof c, "%d", k); snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s  \xc2\xb7  %s", T1("{n} kept", "n", c), nm); }
@@ -384,7 +386,8 @@ static void build(void) {
      guardB's places: 0 strictness, 1 the packs' words read over a name and summary, 2 the guide's silence, 3 naming the
      reasons, 4..8 the guide's categories, 9..15 the theme packs, 16..22 the blocked genres, 23 the titles kept out by
      hand and 27 the ones hidden by hand (with the reason), 26 the titles kept clear by having been watched, 25 starting
-     again, 24 the mode (shown only where there is no Home Studio to open it in).
+     again, 24 the mode (shown only where there is no Home Studio to open it in), and 28 the age legend: a card that
+     explains the marks on a title's card and the ages this app weighs them at — not a knob, and it changes nothing.
      Continue Watching, the library and live channels are never guarded; OK always opens a guarded title (a blurred one it
      first shows clear). */
   {
@@ -396,6 +399,9 @@ static void build(void) {
     static const char *GH_CAP_GENRES = "A catalog's own tag for a title, agreeing with a shelf up to moderate; it never keeps one back by itself. Changes the score.";
     static const char *GH_SEE = "How you see it", *GH_CAP_SEE = "Changes only what you see of a title the guard has already decided about. The score does not move.";
     static const char *GH_OWN = "Your own titles", *GH_CAP_OWN = "Yours, not the engine's: what you hid, what you kept out, what you have watched, and the way to start over. Nothing here is guessed from a title.";
+    /* the legend of the age marks on a card: its own group, because every group's caption above and below says whether the
+       rows there move the score, and this row moves nothing — it only explains what the card already shows */
+    static const char *GH_READ = "Reading the age on a card", *GH_CAP_READ = "Nothing here is a knob: the score does not move. It explains the age marks a title's card wears, and the ages this app weighs them at.";
     set_s(&guardB[0], "guardLevel", "Strictness", "Gentle: severe reports and strong words only; Balanced: moderate ones and two hints too; Strict: anything reported, a single hint enough. This is the knob that changes the score", GLEV, 3, "balanced");
     guardB[0].grp = GH_SCORE; guardB[0].grpCap = GH_CAP_SCORE;
     set_s(&guardB[1], "guardText", "Words in titles and summaries", "The packs' words are looked for in a title's name and summary; the packs' lists are English for now. Changes the score", OO, 2, "true"); guardB[1].sub = 1;
@@ -441,6 +447,12 @@ static void build(void) {
     set_act(&guardB[25], "__gres", "Start again — show every title under the guard again", "Resets every title you showed clear, watched, hid or kept out; your rules are untouched"); guardB[25].sub = 1;
     set_s(&guardB[24], "guardMode", "Guard mode", "Blur a guarded title's picture, or take its card away; its page and playing stay open. OK on a blurred card shows it first. In Hide, Discover keeps a line of how many it hid: that leads back here", GMODE, 3, "off");
     guardB[24].grp = GH_SEE; guardB[24].grpCap = GH_CAP_SEE;
+    /* the legend of the age marks: what a card's age chip says, what the board that wrote it meant, and the age this app
+       weighs it at (the numbers are the engine's own, read off core/rating.c and core/guard.c as the page draws:
+       screens/agelabel.c, and tests/labels weighs legend against engine). Not a knob: it changes nothing but is the one
+       row that answers "what does that number on the card mean" where the number shows */
+    set_act(&guardB[28], "__glabels", "What the age labels mean", "The marks on title cards, what each board says they cover, and the age this app weighs each one at. Nothing here changes the guard");
+    guardB[28].grp = GH_READ; guardB[28].grpCap = GH_CAP_READ;
   }
   set_s(&lookAcc, "accent", "Accent colour", "Dynamic: the colours of the title you open", ACCENT_OPTS, 20, look_def("accent")); /* first, right under its picture */
   set_s(&lookB[1], "clockFormat", "Clock", "24-hour or 12-hour time, everywhere the app shows it", CLOCKO, 2, look_def("clockFormat"));
@@ -608,7 +620,7 @@ static float right_w(const Setting *o, int focused) { /* what sits right of the 
 #define DS_PX 26     /* a setting's description: 26 px on 34 px lines, at most 3 lines */
 #define DS_LH 34.0f
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
-static int keep_ds(const Setting *o) { return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") || !strcmp(o->k, "__tserver") || !strcmp(o->k, "__homeEdit") || !strcmp(o->k, "__pstudio") || !strcmp(o->k, "__gskip") || !strcmp(o->k, "__ghid") || !strcmp(o->k, "__gclear") || !strcmp(o->k, "__gres") || (!strncmp(o->k, "adOn_", 5) && !strcmp(store_get(o->k, "true"), "false")); } /* (Home Studio: its one line under it; the guard's own lists of titles: what is kept out, what is hidden and for which reason, what has been watched, and what start again would clear; an addon switched off: whose it is off for) */
+static int keep_ds(const Setting *o) { return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") || !strcmp(o->k, "__tserver") || !strcmp(o->k, "__homeEdit") || !strcmp(o->k, "__pstudio") || !strcmp(o->k, "__gskip") || !strcmp(o->k, "__ghid") || !strcmp(o->k, "__gclear") || !strcmp(o->k, "__gres") || !strcmp(o->k, "__glabels") || (!strncmp(o->k, "adOn_", 5) && !strcmp(store_get(o->k, "true"), "false")); } /* (Home Studio: its one line under it; the guard's own lists of titles: what is kept out, what is hidden and for which reason, what has been watched, and what start again would clear; the age legend: its standing line; an addon switched off: whose it is off for) */
 static int ds_lines(const Setting *o) { if (!o->ds[0] || !keep_ds(o)) return 0; int n = text_wrap_count(o->raw ? o->ds : T(o->ds), CLW - 48 - right_w(o, 0), 3, DS_PX, 400, 0); return n < 1 ? 1 : n; }
 static unsigned hash_s(const char *s, unsigned h) { while (*s) h = h * 31 + (unsigned char)*s++; return h; }
 /* what a row draws beside its words, measured once: again when the layout is redone, its value or the language
@@ -765,6 +777,7 @@ static int key(int k) {
       if (!strcmp(op->k, "__profAdd")) { whos_edit(NULL); return 1; }
       if (!strcmp(op->k, "__lookList")) { lookList = 1; play_layout(); S.idx = 0; S.dirty = 1; return 1; } /* the plain list, in place (Back: the two rows again) */
       if (!strcmp(op->k, "__pstudio")) { pstudio_open(PSTUDIO_SUBS); return 1; } /* over Settings, on this page's stop; closing: this row again */
+      if (!strcmp(op->k, "__glabels")) { agelabel_show(); return 1; } /* the age legend, over Settings; Back brings you back to this row */
       if (!strcmp(op->k, "__homeEdit")) { resumeAt.on = 1; resumeAt.cat = S.cat; resumeAt.idx = S.idx; homeedit_open_home(); return 1; }
       if (!strcmp(op->k, "__gres")) { int n = guard_start_again(); char c[8]; snprintf(c, sizeof c, "%d", n); extern void board_guard_changed(void);
         board_guard_changed(); play_layout(); S.dirty = 1; /* the boards weigh their cards again with nothing set aside, and this page's counts are made again */

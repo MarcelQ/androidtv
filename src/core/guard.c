@@ -34,6 +34,10 @@ const char *guard_genre_name(int i) { return i >= 0 && i < GUARD_GENRES ? GG[i].
 int guard_genre_cat(int i) { return i >= 0 && i < GUARD_GENRES ? GG[i].cat : -1; }
 
 int guard_cut(int level) { return level == 0 ? 3 : level == 2 ? 1 : 2; }
+/* the age a title the Parents Guide says nothing about is kept back at, when the person asked for the age rule (Settings'
+   "Titles the guide says nothing about", GuardConf.certfloor): 15 gentle, 13 balanced, 12 strict. Named where the age
+   legend can quote the same number it weighs with (core/agelabels.h), and weighed by tests/labels */
+int guard_cert_floor(int level) { return level == 0 ? 15 : level == 2 ? 12 : 13; }
 int guard_def_cats(int level) { (void)level; return (1 << PG_CATS) - 1; }   /* every category, at every level: the strictness does the moderating */
 int guard_def_themes(int level) {                                      /* which packs look by themselves; the person may switch any of them on or off */
   int core = (1 << GT_ROMANCE) | (1 << GT_VIOLENCE) | (1 << GT_DRUGS) | (1 << GT_HORROR);

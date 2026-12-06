@@ -52,6 +52,10 @@ typedef struct {
   int why;                                            /* keep the reason's category (the card's tag) */
 } GuardConf;
 int guard_cut(int level);                             /* a category guards at this score (gentle 3, balanced 2, strict 1) */
+/* the age a title the Parents Guide says nothing about is kept back at when the person asked for the age rule (the
+   "Titles the guide says nothing about" row, GuardConf.certfloor): 15 gentle, 13 balanced, 12 strict. Named where the age
+   legend quotes the same numbers it weighs with (core/agelabels.h), and weighed by tests/labels */
+int guard_cert_floor(int level);
 int guard_def_cats(int level);                        /* what a level turns on when the profile chose nothing (the settings' defaults) */
 int guard_def_themes(int level);                      /* a gentle look: the four packs that name a picture; a balanced look adds grief and weapons; the holiday pack looks by itself only at the strict look (the counting run's reason) */
 int guard_def_text(int level);
@@ -74,7 +78,7 @@ static inline void guard_conf(GuardConf *g) {
   g->certAge = 0;                                       /* what is known about the title itself is read per card (core/guard.c asks core/parental.c for it), never set here */
   g->certyoung = 0;                                     /* a certificate saying "a children's title" does not contradict the crowd: measured in tests/guard/corpus.c (p5_measure) at 7 it costs 2 cards the labels want kept back and saves no wrong ones, at 12 it costs a card at the gentle look — the one thing that test is never allowed to do */
   const char *uk = store_get("guardUnknown", "off");    /* a title the Parents Guide says nothing about, judged by the age its own country wrote on it instead. Off, as measured: the floor of 15/13/12 by strictness adds 5 cards at a gentle look, 8 at a balanced one and 7 at a strict one, every one of them a card the 107 labels say should stand clear, and it misses nothing they want kept back. The labels cannot judge its other half, because for those 14 titles they were themselves written from the same empty report the floor looks past (tests/guard/corpus/README.md says so, and the row's own help line says it to the person who turns it on). */
-  g->certfloor = strcmp(uk, "age") ? 0 : g->level == 0 ? 15 : g->level == 2 ? 12 : 13;
+  g->certfloor = strcmp(uk, "age") ? 0 : guard_cert_floor(g->level);
   g->why = strcmp(store_get("guardWhy", "true"), "false") != 0;
 }
 
