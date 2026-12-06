@@ -26,9 +26,11 @@ void spoil_mark(float cx, float cy, float d, float hint, float nudge);
    per title): the shade fading off in the same 0.55 s and the eye going as it grows, exactly as spoil_reveal_over does.
    src: the art the card stands on, r its corners, d the eye's size; 1: some shade was drawn.
    keep: the y where a band the *caller* owns begins — a Cinema card's foot, where the title's own logo and name stand
-   (board.c's cine_words). The eye and its words are placed above it rather than in the middle of the card, and when the
-   room left is not enough the words go first and then the eye shrinks: a title's name is never pushed aside, and the
-   soft art itself is what says a card is guarded (0: the whole card is the guard's). */
+   (board.c's cine_words). The crossed eye sits in the middle of the art that is the guard's: the whole card, or the card
+   down to where that band starts, so it is never in the middle of a title's name. Its words about why, under the eye,
+   are drawn only in the room left there and otherwise go: a sentence that does not fit is not worth the mark out of the
+   centre of the picture, and what guarded a title is also said on its own page. The soft art itself is what says a card
+   is guarded, so a mark that will not fit at all shrinks rather than pushing anything aside (0: the whole card is the guard's). */
 int  spoil_guard(const Item *it, const char *src, float x, float y, float w, float h, float r, float d, float keep);
 /* the soft copy of a page's backdrop, at the shape the backdrop is drawn in: the picture keeps its place, its shading
    and the glass over it, and only its detail goes (a guarded title's art, on Home and its pages) */

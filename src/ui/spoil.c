@@ -91,10 +91,11 @@ int spoil_guard(const Item *it, const char *src, float x, float y, float w, floa
   if (k >= 1) return 0; float e = 1 - (1 - k) * (1 - k) * (1 - k), a = 1 - e; /* the spoilers' own fade-off, 0.55 s */
   if (spoil_blurable(src)) { gfx_opacity_push(a); spoil_picture(src, x, y, w, h, r); gfx_opacity_pop(); }
   gfx_opacity_push(a);
-  /* its own words, kept whole: smaller letters first, and only when that is not enough two lines of them. The eye and
-     what it says stand as one block in the room that is the guard's: the whole art, or the art down to where the caller's
-     band begins — a Cinema card's foot belongs to the title's own logo and name, and the guard's mark never stands over
-     a title's name */
+  /* its own words, kept whole: smaller letters first, and only when that is not enough two lines of them. They stand
+     under the mark, in the room that is the guard's — the whole art, or the art down to where the caller's band begins,
+     for a Cinema card's foot belongs to the title's own logo and name and the guard's mark never stands over a title's
+     name. The mark itself is in the middle of that room and does not move for the words: a sentence that has no room
+     under it is dropped, and the same reason is on the title's page and on the hero's line (ui/report.c) */
   char tg[190]; tg[0] = 0; int px = 0, lines = 1; float tw = 0, th = 0;
   if (g->why && why != GUARD_W_NONE && w > 150) {
     snprintf(tg, sizeof tg, "%s \xc2\xb7 %s", T("Guarded"), T(guard_why_name(why))); /* (a pack says its own name: "Guarded · Pagan holidays") */
@@ -105,12 +106,10 @@ int spoil_guard(const Item *it, const char *src, float x, float y, float w, floa
   float top = y, bot = keep > y && keep < y + h ? keep : y + h;           /* the band, when the caller named one */
   float room = bot - top;
   if (room < 24) bot = y + h, room = h;                                   /* (a band that would leave no room at all: keep the card's whole art rather than no mark) */
-  if (px && d + 8 + th > room) px = 0, th = 0;                            /* the words give way before the eye does */
-  float blk = d + (px ? 8 + th : 0);
-  if (blk > room) { d = room * 0.62f; blk = d; }                          /* and the eye shrinks with what is left: it is the soft art itself that says a card is guarded */
-  float mcx = x + w / 2, mcy = top + (room - blk) / 2 + d / 2;
-  if (!(keep > y && keep < y + h) && h > w * 1.1f) mcy = y + h * 0.40f;   /* a tall poster's own place, when nothing else owns its foot */
+  if (d > room) d = room * 0.62f;                                         /* the eye shrinks with what is left: it is the soft art itself that says a card is guarded */
   if (d < 12) { gfx_opacity_pop(); return 1; }                            /* no room for even the eye: the soft art stands for it */
+  float mcx = x + w / 2, mcy = top + room / 2;                            /* dead in the middle of the art that is the guard's: the mark says what the soft picture says, in the one place the eye looks for it */
+  if (px && room / 2 < d / 2 + 8 + th) px = 0, th = 0;                    /* the words go first, and they go by having no room under the eye: the eye is never pushed aside to make room for a sentence (what guarded the title is on its page either way) */
   gfx_scale_push(1 + 0.35f * e, 1 + 0.35f * e, mcx, mcy); spoil_mark(mcx, mcy, d, 0, 0);
   if (px) { float ty = mcy + d / 2 + 8;
     if (lines > 1) text_draw_wrapped(tg, mcx, ty, w - 16, 2, px, 700, WHITE_A(228), -0.2f, ALIGN_CENTER, px * 1.18f);
