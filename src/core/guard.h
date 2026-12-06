@@ -118,6 +118,23 @@ int  guard_never(const char *id);                         /* this title kept out
 void guard_skip_set(const char *id, const char *name, int on); /* out of the guard, or back in it */
 int  guard_skip_names(char *out, size_t cap);
 
+/* the titles the person HID with their own hand, and the shelf they chose for it (their ask, 2026-12-06: a card menu's
+   "Hide this title" opening a small picker of the guide's five shelves plus "Other (too scary for us)"). It is kept in
+   the same store list as the titles kept out, with the shelf on the end — "imdb:tt0901451|Game of Thrones|violence" —
+   and an entry with no shelf on it is the old kind, kept OUT of the guard, so what was set before still reads.
+   For THAT title the rule is theirs and it is absolute: guarded at full strength, whatever the strictness and the
+   switches say, and it stands until they take it back — watching it does not undo it. For every OTHER title their
+   hidden shelves are corroboration only: they add weight where another source has already spoken about that shelf, and
+   never keep a title back by themselves (their judgement about one title is not allowed to become a rule about the
+   whole catalog, which is how a small list would grow into a runaway one). */
+#define GUARD_HIDE_OTHER PG_CATS                          /* "Other (too scary for us)": their words, no shelf of the guide's */
+int  guard_hidden(const char *id);                        /* this title hidden by hand: its shelf (0..GUARD_HIDE_OTHER), -1 when it is not */
+void guard_hide_set(const char *id, const char *name, int shelf); /* hidden under that shelf; shelf -1: back under the rules, its entry gone */
+int  guard_hide_names(char *out, size_t cap);             /* their names with the reason each was hidden for, for Settings; how many */
+int  guard_setaside_count(void);                          /* every title the person set aside by hand, either kind: what "Start again" lets go */
+const char *guard_shelf_name(int shelf);                  /* the shelf's English label, or their own ("Too scary for us"); the drawer wraps it in T() */
+int  guard_personal_shelves(void);                        /* the shelves their hidden titles speak for, as a bitmask (corroboration for other titles, never a verdict) */
+
 /* "Start again": the person's own lists emptied — every title they showed clear (this run of the app keeps those), every
    one they have watched and so keep clear (the store keeps those), and every one they kept out of the guard by hand
    (the store keeps those too) — and every verdict weighed again. Nothing else is touched: the strictness, the
@@ -139,6 +156,7 @@ void guard_init(const char *assetDir);
 #define GUARD_W_THEME(t) (PG_CATS + (t))            /* the words of theme pack t */
 #define GUARD_W_CERT (PG_CATS + GUARD_THEMES)       /* the title's certification said so: it names how grown-up a title is and never one category, so it only ever carries a title no report answers about at all, and only when the person asked for that (the "Titles the guide says nothing about" row, GuardConf.certfloor) */
 #define GUARD_W_GTEXT(c) (PG_CATS + GUARD_THEMES + 1 + (c)) /* the sentences the guide wrote under category c, read as words about that category: the tag says the category's own name, because that is the heading they stand under */
+#define GUARD_W_USER (PG_CATS + GUARD_THEMES + 1 + PG_CATS) /* the person hid this one themselves: it is their judgement being named on the card, not the engine's, so the tag says their words ("Too scary for us") and never a shelf the engine believes in */
 #define GUARD_W_NONE (-1)
 const char *guard_why_name(int w);                  /* English label (the drawer wraps it in T()); "" when unknown */
 
@@ -164,7 +182,7 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
 static inline int guard_quiet(const Item *it) {
   if (!it || !it->id[0]) return 0;
   GuardConf g; guard_conf(&g); if (!g.mode) return 0;
-  if (guard_watched(it->id)) return 0;                        /* they have watched it: its art is its own, not the guard's to keep */
+  if (guard_hidden(it->id) < 0 && guard_watched(it->id)) return 0; /* they have watched it: its art is its own, not the guard's to keep — unless they hid it themselves, which outranks what they have seen */
   if (guard_reveal_at(it->id)) return 0;
   return guard_check(it, NULL, &g, NULL); }
 #endif

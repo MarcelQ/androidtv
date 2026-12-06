@@ -239,3 +239,21 @@ probe would otherwise hit the very entry the pass just made. A title therefore a
 more than one source could have done it on its own, and `SB_CORPUS_LIST=1` prints the same for every offender, and the
 certifications of the titles that have no report — the cohort a certification floor is meant for, and the only place
 where one could be judged before it is built.
+
+## Their own hidden titles, and why: not counted yet
+
+The person's hand is now in the guard two ways over a single title (`guardSkip`, `src/core/guard.c`): a title kept OUT of
+the guard, and a title hidden with a reason they chose — the parents guide's five shelves, or their own "too scary for
+us". For the title they chose it is a rule, not a weighing; for every other title their hidden shelves only corroborate a
+shelf some source already spoke about (one step, never a verdict of their own), so the list cannot grow into a rule about
+the whole catalog.
+
+Counting that properly would want a file of personal labels beside these ones — `personal-labels.json`, the same 107
+titles, with a handful of them hidden by hand and their shelves named — and `corpus.c` weighing each title twice: once
+with that personal list in the store stub, once without. **That hook is not built.** Its absence changes nothing about
+the numbers in this file: the counting run's `store_get` answers every key with its default and `store_set` is a no-op,
+so `guardSkip` and `guardClear` are empty there, no title is hidden or watched, and the shipped rows are the same card
+for card before and after the feature — 28 / 5 / 0, 57 / 5 / 0, 63 / 6 / 0; with every offered genre blocked 28 / 5 / 0,
+58 / 6 / 0, 64 / 7 / 0; the guide-silent row as it ships 33 / 10 / 0, 65 / 13 / 0, 70 / 13 / 0. What is unmeasured is the
+corroboration's worth: how many cards a person's own hidden shelves would carry over the line on a catalog they have
+already been deciding about, which is exactly the number worth knowing before it is widened.

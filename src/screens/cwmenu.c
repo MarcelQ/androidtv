@@ -37,15 +37,15 @@
 #define CW 640.0f
 #define PX 36.0f
 #define IH 64.0f    /* an option, and 4 between them */
-enum { A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_DISMISS, A_PIN, A_FORGET, A_CHSTREAMS, A_EDITHOME, A_MARK, A_GUARD };
+enum { A_STREAMS, A_PLAY, A_RESTART, A_DETAILS, A_WATCHED, A_TRAILER, A_SIMILAR, A_REVIEWS, A_LIB, A_DISMISS, A_PIN, A_FORGET, A_CHSTREAMS, A_EDITHOME, A_MARK, A_GUARD, A_HIDE };
 static struct {
-  int open, closing, idx, n; int acts[14]; char labels[14][96]; const char *icons[14]; int mk; /* mk: the mark under the focus on the marks' row (0 Love, 1 Like, 2 Not for me) */ Item it; char kind[32], sub[400];
+  int open, closing, idx, n; int acts[14]; char labels[14][96]; const char *icons[14]; int mk; /* mk: the mark under the focus on the marks' row (0 Love, 1 Like, 2 Not for me) */ int hc; /* hc: the shelf the hide row would hide this title for (the guide's five, or their own reason): along the row with Left / Right, as the marks' three move */ Item it; char kind[32], sub[400];
   Tween x, op; /* the panel's slide and fade: an even ease-out (the quick-tween curve put it all in the first two frames) */ Tween out, grow; double openAt; SGlass glass; FPill pill; Nudge nudge; float h, titleLines;
   float from[5]; /* the card that was held, as it sat on screen: Reviews grows out of it */
   Screen *under; /* the overlay it opened over (All channels): it has the keys again when the menu closes */
 } M;
 static void close(void) { if (!M.open) return; M.open = 0; M.closing = 1; app_occluder_drop(); if (app_overlay) app_overlay = M.under; M.under = NULL; tween_set(&M.out, M.op.v); tween_to(&M.out, 0, 0.18f, EASE_IN_OUT); tween_to(&M.x, 28, 0.2f, EASE_CSS_EASEOUT); }
-static void add(int a, const char *icon, const char *label) { if (M.n >= 14) return; M.acts[M.n] = a; M.icons[M.n] = icon; snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label); M.n++; } /* (14: the fullest card's eleven options, the guard's own row, and room to spare — its card is as tall as its options and fits the screen) */
+static void add(int a, const char *icon, const char *label) { if (M.n >= 14) return; M.acts[M.n] = a; M.icons[M.n] = icon; snprintf(M.labels[M.n], sizeof M.labels[M.n], "%s", label); M.n++; } /* (14: the fullest card's eleven options, the guard's two rows — keeping a title out, hiding one — and room to spare) */
 static void on_meta_toggle(cJSON *m, void *ud) { (void)ud; Item it = M.it; lib_toggle_watched(&it, js_arr(m, "videos")); app_refresh_boards(); if (SCR == SCR_DETAIL) detail_refresh_watched(); }
 /* what an action did, said on the title's own card: a glass chip over it ("Added to Library", "Marked as watched");
    adding, it then folds into its icon, which flies up to the Library tab in one eased arc (a faint trail behind it)
@@ -159,6 +159,12 @@ static void act(int a) {
       float by = SB_H / 2 - M.h / 2 + items_y() + i * (IH + 4); revpanel_from_button(); revpanel_show(&it, 0, card_x() + PX, by, CW - 2 * PX, IH, 16); break; }
     case A_MARK: { static const int MK[3] = { TASTE_LOVE, TASTE_LIKE, TASTE_NO }; int want = MK[M.mk < 3 ? M.mk : 0], was = taste_mark(it.id), m = was == want ? TASTE_NONE : want; /* (the one it has: taken away) */
       sound_play(SND_TOGGLE); taste_set_mark(it.id, it.type, m); fx_start(4, taste_mark_icon(m ? m : was), m ? taste_mark_name(m) : T("Mark removed")); close(); app_refresh_boards(); break; }
+    case A_HIDE: { int hid = guard_hidden(it.id); sound_play(SND_TOGGLE); /* their own hide, set or let go from here (core/guard.c keeps it in the store beside the titles kept out, and its rule for this one title is full strength, always) */
+      if (hid >= 0) { guard_hide_set(it.id, it.name, -1); fprintf(stderr, "[guard] %s — hidden by them before, shown again by hand from its card's menu\n", it.id);
+        fx_start(4, "eye", T("Shown again under the rules")); }
+      else { guard_hide_set(it.id, it.name, M.hc); fprintf(stderr, "[guard] %s — hidden by hand (%s), from its card's menu: its rule, full strength, until they take it back\n", it.id, guard_shelf_name(M.hc));
+        fx_start(4, "eyeOff", T("Hidden: kept back everywhere")); }
+      close(); app_refresh_boards(); break; }
     case A_GUARD: { int nv = !guard_never(it.id); sound_play(SND_TOGGLE); guard_skip_set(it.id, it.name, nv); /* (core/guard.c keeps it in the store: this title's cards are never blurred nor taken away, or are again) */
       fprintf(stderr, "[guard] %s — %s by hand, from its card's menu\n", it.id, nv ? "kept out of the guard" : "back in the guard");
       fx_start(4, nv ? "eyeOff" : "eye", T(nv ? "Kept out of the guard" : "Back in the guard")); close(); app_refresh_boards(); break; }
@@ -170,6 +176,8 @@ static int key(int k) {
   if (k == K_DOWN) M.idx = M.idx + 1 < M.n ? M.idx + 1 : M.idx;
   else if (k == K_UP) M.idx = M.idx > 0 ? M.idx - 1 : 0;
   else if (k == K_OK) { act(M.acts[M.idx]); return 1; }
+  else if ((k == K_LEFT || k == K_RIGHT) && M.idx < M.n && M.acts[M.idx] == A_HIDE && guard_hidden(M.it.id) < 0) { int d = app_mirror_key(k) == K_RIGHT ? 1 : -1; /* their own hide, not hidden yet: along its six reasons — the guide's five shelves and their own words for a title no shelf says. Wraps, because a person choosing a reason should not fall out of the menu doing it. (A title already hidden shows the reason it has, and its row lets go with one OK: to choose another reason, show it again and hide it again.) */
+    int hc = M.hc + d; if (hc < 0) hc = GUARD_HIDE_OTHER; if (hc > GUARD_HIDE_OTHER) hc = 0; M.hc = hc; sound_focus(); return 1; }
   else if ((k == K_LEFT || k == K_RIGHT) && M.idx < M.n && M.acts[M.idx] == A_MARK) { int d = app_mirror_key(k) == K_RIGHT ? 1 : -1; /* the marks' row: along its three; before the first, the menu closes as Left does */
     if (M.mk + d >= 0 && M.mk + d < 3) { M.mk += d; sound_focus(); return 1; } if (d < 0) { close(); return 1; } nudge_start(&M.nudge, k); return 1; }
   else if (k == K_LEFT || k == K_BACK) { close(); return 1; }
@@ -227,7 +235,10 @@ static void draw_menu(void) {
       if (ia < 1) gfx_opacity_pop(); continue; }
     icon_draw(M.icons[i], ix, ty + (IH - 30) / 2, 30, f ? ACC_FG : WHITE_A(176));
 
-    text_draw(M.labels[i], rtl ? ix - 20 : ix + 30 + 20, ty + (IH - text_line_height(27)) / 2, 27, 600, f ? ACC_FG : WHITE_A(217), 0, W - 90, al);
+    int hd = M.acts[i] == A_HIDE;                          /* their own hide: the reason it hides for, named at the row's far end, moved along with Left / Right */
+    text_draw(M.labels[i], rtl ? ix - 20 : ix + 30 + 20, ty + (IH - text_line_height(27)) / 2, 27, 600, f ? ACC_FG : WHITE_A(217), 0, W - 90 - (hd ? 230 : 0), al);
+    if (hd) { const char *sh = T(guard_shelf_name(M.hc));
+      text_draw(sh, rtl ? ix + 50 : x0 + W - 20, ty + (IH - text_line_height(24)) / 2, 24, 500, f ? ACC_FG : WHITE_A(168), 0, 224, rtl ? ALIGN_LEFT : ALIGN_RIGHT); }
     if (ia < 1) gfx_opacity_pop(); }
   gfx_scale_pop(); gfx_offset_pop(); gfx_opacity_pop();
 }
@@ -288,7 +299,14 @@ void cwmenu_show(const Item *it) {
       its pictures are ever kept back, never its words; every title kept out is listed under Settings, General, Content
       guard, so the way back is never only here */
     GuardConf gf; guard_conf(&gf);
-    if (gf.mode) { int nv = guard_never(it->id); add(A_GUARD, nv ? "eye" : "eyeOff", T(nv ? "Guard this title again" : "Never guard this title")); } }
+    if (gf.mode) { int nv = guard_never(it->id); add(A_GUARD, nv ? "eye" : "eyeOff", T(nv ? "Guard this title again" : "Never guard this title"));
+      /* and the other way one title is theirs to decide (their ask, 2026-12-06): "Hide this title", with the reason they
+         choose for it — the guide's five shelves, or their own words, "Other (too scary for us)", for a title no shelf
+         says. Along the row with Left / Right, as the marks' three move; OK hides it, or shows it again if it is hidden.
+         Their rule, kept in the store beside the titles kept out, so it stands across restarts; Settings names every
+         one of them, and the card says whose judgement it was. */
+      int hid = guard_hidden(it->id); M.hc = hid >= 0 ? hid : 0;
+      add(A_HIDE, hid >= 0 ? "eye" : "eyeOff", T(hid >= 0 ? "Hidden: show it again" : "Hide this title")); } }
   if (it->cw || it->airAt > 0) add(A_DISMISS, "close", T("Dismiss")); /* always the last: out of Continue Watching (until it is watched or marked again, or a newer episode is out) or Upcoming (until the next episode is another) */
   if (getenv("SB_SLOWLOG")) fprintf(stderr, "[menu] options in %u ms\n", SDL_GetTicks() - tm0);
 laid:

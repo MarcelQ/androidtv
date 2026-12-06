@@ -111,7 +111,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 13
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[9], audL[9], guardB[27], guardS[28], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[9], audL[9], guardB[28], guardS[28], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -297,10 +297,15 @@ static void guard_layout(void) {
   for (int i = 16; i <= 22; i++) guardS[n++] = guardB[i];              /* the genres kept away */
   if (only) guardS[n++] = guardB[24];                                   /* how you see it: this face's mode (a studio face shows it there) */
   guardS[n++] = guardB[3];                                              /* and whether a kept-back card names its reasons */
-  guardS[n++] = guardB[23]; guardS[n++] = guardB[26]; guardS[n++] = guardB[25]; /* your own titles: what you kept out, what you watched, and starting again */
+  guardS[n++] = guardB[23]; guardS[n++] = guardB[27]; guardS[n++] = guardB[26]; guardS[n++] = guardB[25]; /* your own titles: kept out, hidden, watched, and starting again */
   char nm[150]; int k = guard_skip_names(nm, sizeof nm); /* what is kept out by hand, read again with the group */
   if (k > 0) { char c[8]; snprintf(c, sizeof c, "%d", k); snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s  \xc2\xb7  %s", T1("{n} kept", "n", c), nm); }
-  else snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s", T("None so far. Hold OK on a title's card and its menu keeps that one out, picture and all"));
+  else snprintf(guardB[23].ds, sizeof guardB[23].ds, "%s", T("None so far. A title's card menu keeps that one out of the guard, picture and all"));
+  /* the titles hidden the other way: kept back everywhere, always, because they chose a reason for that one title. Its
+     card's menu sets it and lets it go; this row says what stands, and with which reason they gave it */
+  { char hn[170]; int h = guard_hide_names(hn, sizeof hn);
+    if (h > 0) { char c[8]; snprintf(c, sizeof c, "%d", h); snprintf(guardB[27].ds, sizeof guardB[27].ds, "%s  \xc2\xb7  %s", T1("{n} hidden", "n", c), hn); }
+    else snprintf(guardB[27].ds, sizeof guardB[27].ds, "%s", T("None so far. A title's card menu hides it for one of the five reasons, or your own: too scary for us")); }
   /* and the titles that stand clear of their own right, because this person has watched them: the guard is not asked to
      keep back a title they have already sat through. They cannot choose this list from here — a title earns its place by
      being played, or by already standing in Continue Watching — so the row says where they came from, and the row below
@@ -308,14 +313,14 @@ static void guard_layout(void) {
   { char wn[150]; int w = guard_watched_names(wn, sizeof wn);
     if (w > 0) { char c[8]; snprintf(c, sizeof c, "%d", w); snprintf(guardB[26].ds, sizeof guardB[26].ds, "%s  \xc2\xb7  %s", T1("{n} watched", "n", c), wn); }
     else snprintf(guardB[26].ds, sizeof guardB[26].ds, "%s", T("None so far. A title you play, or one already in Continue Watching, keeps its picture from then on")); }
-  /* and the row that clears all three lists, with the numbers it would clear: its hint, then the counts, so the decision
-     is made looking at what it is worth (a title shown clear is this run's doing; a title watched or kept out has been
-     that way since it was set down) */
+  /* and the row that clears every list of titles the person has set by hand or by watching, with the numbers it would
+     clear: its hint, then the counts, so the decision is made looking at what it is worth (a title shown clear is this
+     run's doing; a title watched, hidden or kept out has been that way since it was set down) */
   { int sc = 0, w = 0, ko = 0; guard_reset_counts(&sc, &w, &ko); char cb[110];
     if (sc + w + ko > 0) { char a[8], b8[8], c[8]; snprintf(a, sizeof a, "%d", sc); snprintf(b8, sizeof b8, "%d", w); snprintf(c, sizeof c, "%d", ko);
-      snprintf(cb, sizeof cb, "%s, %s, %s", T1("{n} shown clear", "n", a), T1("{n} watched", "n", b8), T1("{n} kept out", "n", c)); }
+      snprintf(cb, sizeof cb, "%s, %s, %s", T1("{n} shown clear", "n", a), T1("{n} watched", "n", b8), T1("{n} set aside", "n", c)); }
     else snprintf(cb, sizeof cb, "%s", T("Nothing set aside yet"));
-    snprintf(guardB[25].ds, sizeof guardB[25].ds, "%s  \xc2\xb7  %s", T("Resets every title you showed clear, watched or kept out; your rules are untouched"), cb); }
+    snprintf(guardB[25].ds, sizeof guardB[25].ds, "%s  \xc2\xb7  %s", T("Resets every title you showed clear, watched, hid or kept out; your rules are untouched"), cb); }
   set_count(guardS, n);
 }
 static void usb_row(void) {
@@ -378,8 +383,8 @@ static void build(void) {
      the mode's row stays on this page instead (guard_layout), so no key is ever reachable in only one place.
      guardB's places: 0 strictness, 1 the packs' words read over a name and summary, 2 the guide's silence, 3 naming the
      reasons, 4..8 the guide's categories, 9..15 the theme packs, 16..22 the blocked genres, 23 the titles kept out by
-     hand, 26 the titles kept clear by having been watched, 25 starting again, 24 the mode (shown only where there is no
-     Home Studio to open it in).
+     hand and 27 the ones hidden by hand (with the reason), 26 the titles kept clear by having been watched, 25 starting
+     again, 24 the mode (shown only where there is no Home Studio to open it in).
      Continue Watching, the library and live channels are never guarded; OK always opens a guarded title (a blurred one it
      first shows clear). */
   {
@@ -390,7 +395,7 @@ static void build(void) {
     static const char *GH_GENRES = "Genres kept away";
     static const char *GH_CAP_GENRES = "A catalog's own tag for a title, agreeing with a shelf up to moderate; it never keeps one back by itself. Changes the score.";
     static const char *GH_SEE = "How you see it", *GH_CAP_SEE = "Changes only what you see of a title the guard has already decided about. The score does not move.";
-    static const char *GH_OWN = "Your own titles", *GH_CAP_OWN = "Yours, not the engine's: what you kept out, what you have watched, and the way to start the list over. Nothing here is guessed from a title.";
+    static const char *GH_OWN = "Your own titles", *GH_CAP_OWN = "Yours, not the engine's: what you hid, what you kept out, what you have watched, and the way to start over. Nothing here is guessed from a title.";
     set_s(&guardB[0], "guardLevel", "Strictness", "Gentle: severe reports and strong words only; Balanced: moderate ones and two hints too; Strict: anything reported, a single hint enough. This is the knob that changes the score", GLEV, 3, "balanced");
     guardB[0].grp = GH_SCORE; guardB[0].grpCap = GH_CAP_SCORE;
     set_s(&guardB[1], "guardText", "Words in titles and summaries", "The packs' words are looked for in a title's name and summary; the packs' lists are English for now. Changes the score", OO, 2, "true"); guardB[1].sub = 1;
@@ -417,18 +422,23 @@ static void build(void) {
       set_s(s, k, guard_genre_name(i), "", OO, 2, "false"); if (!i) s->grp = GH_GENRES; else s->sub = 1; }
     guardB[16].grpCap = GH_CAP_GENRES;
     /* the titles kept out of the guard by hand, from their own card's menu (core/guard.c keeps them): a row that only
-      says what is kept out, and its words are made again with the group (guard_layout) */
+      says what is kept out, and its words are made again with the group (guard_layout). This is one kind of the person's
+      own list: hiding a title is the other kind of it, and a title they have watched stands apart again */
     set_s(&guardB[23], "__gskip", T("Titles you kept out"), "", NULL, 0, ""); guardB[23].grp = GH_OWN; guardB[23].grpCap = GH_CAP_OWN; guardB[23].info = 1; guardB[23].raw = 1;
+    /* and the titles hidden the other way by hand, each with the reason they were hidden for (core/guard.c's other kind
+       of the same store list): these are kept back everywhere, always, at full strength. The card's menu sets them and
+       takes them back; this row says what is set, and that it was their own hand that set it */
+    set_s(&guardB[27], "__ghid", T("Titles you hid, and why"), "", NULL, 0, ""); guardB[27].info = 1; guardB[27].raw = 1; guardB[27].sub = 1;
     /* the titles that stand clear of their own right, because this person has watched them (core/guard.c's guardClear):
        the guard is not there to keep back the picture of a title they have already sat through. This list is not chosen
        from here — a title earns its place by being played, or by already standing in Continue Watching — so the row says
        where they came from, and the row under it is the way to let them go */
     set_s(&guardB[26], "__gclear", T("Titles kept clear because you watched them"), "", NULL, 0, ""); guardB[26].info = 1; guardB[26].raw = 1; guardB[26].sub = 1;
-    /* start again: those two lists emptied — every title the person showed clear, and every one they kept out — and the
-       guard's verdicts weighed again from the rules alone. Its own counts are written with the group (guard_layout), so
-       the row always says what pressing it would clear today. What it does not clear is the reason anyone needed it:
-       every rule on this page is left exactly as it was found. */
-    set_act(&guardB[25], "__gres", "Start again — show every title under the guard again", "Resets every title you showed clear or kept out; your rules are untouched"); guardB[25].sub = 1;
+    /* start again: every list of the person's own emptied — the titles they showed clear this run, the ones they watched,
+       the ones they hid and the ones they kept out — and the guard's verdicts weighed again from the rules alone. Its own
+       counts are written with the group (guard_layout), so the row always says what pressing it would clear today. What
+       it does not clear is the reason anyone needed it: every rule on this page is left exactly as it was found. */
+    set_act(&guardB[25], "__gres", "Start again — show every title under the guard again", "Resets every title you showed clear, watched, hid or kept out; your rules are untouched"); guardB[25].sub = 1;
     set_s(&guardB[24], "guardMode", "Guard mode", "Blur a guarded title's picture, or take its card away; its page and playing stay open. OK on a blurred card shows it first. In Hide, Discover keeps a line of how many it hid: that leads back here", GMODE, 3, "off");
     guardB[24].grp = GH_SEE; guardB[24].grpCap = GH_CAP_SEE;
   }
@@ -598,7 +608,7 @@ static float right_w(const Setting *o, int focused) { /* what sits right of the 
 #define DS_PX 26     /* a setting's description: 26 px on 34 px lines, at most 3 lines */
 #define DS_LH 34.0f
 /* the words under a row: only About's rows and the best stream's (its connection measured) keep them */
-static int keep_ds(const Setting *o) { return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") || !strcmp(o->k, "__tserver") || !strcmp(o->k, "__homeEdit") || !strcmp(o->k, "__pstudio") || !strcmp(o->k, "__gskip") || !strcmp(o->k, "__gres") || (!strncmp(o->k, "adOn_", 5) && !strcmp(store_get(o->k, "true"), "false")); } /* (Home Studio: its one line under it; the guard's kept-out titles: their names, where they are kept out; the guard's start again: what it clears and how much of it; an addon switched off: whose it is off for) */
+static int keep_ds(const Setting *o) { return (o >= supS && o < supS + sizeof supS / sizeof *supS) || !strcmp(o->k, "autoBest") || !strcmp(o->k, "__tserver") || !strcmp(o->k, "__homeEdit") || !strcmp(o->k, "__pstudio") || !strcmp(o->k, "__gskip") || !strcmp(o->k, "__ghid") || !strcmp(o->k, "__gclear") || !strcmp(o->k, "__gres") || (!strncmp(o->k, "adOn_", 5) && !strcmp(store_get(o->k, "true"), "false")); } /* (Home Studio: its one line under it; the guard's own lists of titles: what is kept out, what is hidden and for which reason, what has been watched, and what start again would clear; an addon switched off: whose it is off for) */
 static int ds_lines(const Setting *o) { if (!o->ds[0] || !keep_ds(o)) return 0; int n = text_wrap_count(o->raw ? o->ds : T(o->ds), CLW - 48 - right_w(o, 0), 3, DS_PX, 400, 0); return n < 1 ? 1 : n; }
 static unsigned hash_s(const char *s, unsigned h) { while (*s) h = h * 31 + (unsigned char)*s++; return h; }
 /* what a row draws beside its words, measured once: again when the layout is redone, its value or the language

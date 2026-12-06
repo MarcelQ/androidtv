@@ -457,6 +457,67 @@ int main(void) {
                                                                                  picture back again, as it did before it was asked for */
     CHECK(guard_quiet(&got) == 1); }
 
+  /* --- their own hiding (their ask, 2026-12-06: the card's menu's "Hide this title", with the reason they choose for
+     it). One title, kept back always and at full strength, whatever the rules and the switches say; and for every other
+     title their hidden shelves are corroboration only, never a verdict of their own --- */
+  sset("guardMode", "blur"); sset("guardLevel", "balanced");
+  { Item bb = mkid("tt6276914", "Walking Tall", "A former sheriff takes back his town.", "Action,Crime");
+    GuardConf bare = cf(1, 0); bare.cats = 0; bare.themes = 0; bare.text = 0;   /* the engine watching nothing: no shelf, no pack, no words */
+    CHECK(guard_check(&bb, NULL, &bare, NULL) == 0);                         /* clear, as anything with nothing to weigh is */
+    guard_hide_set(bb.id, "Walking Tall", PG_FRIGHT); clk += 1;             /* they hid it, for the fifth of the guide's five reasons */
+    int why = GUARD_W_NONE;
+    CHECK(guard_check(&bb, NULL, &bare, &why) == 1 && why == GUARD_W_USER);  /* and it is kept back: their rule, at full strength, with nothing else switched on */
+    CHECK(guard_never(bb.id) == 0 && guard_hidden(bb.id) == PG_FRIGHT);      /* the other kind of entry in the same list: this is the hiding kind */
+    CHECK(guard_personal_shelves() == (1 << PG_FRIGHT));
+    char sv[512]; snprintf(sv, sizeof sv, "%s", store_get("guardSkip", ""));
+    CHECK(strstr(sv, "tt6276914|Walking Tall|fright") != 0);                 /* the reason on the end, where the store keeps it */
+    int rw[4]; CHECK(guard_reasons(&bb, NULL, &bare, rw, 4) == 1 && rw[0] == GUARD_W_USER);   /* its card names the reason, and the reason is theirs */
+    CHECK(!strcmp(guard_why_name(GUARD_W_USER), "Too scary for us"));
+    Item ep = mkid("tt6276914:1:2", "The Town", "He takes back his town.", "Action");
+    CHECK(guard_hidden(ep.id) == PG_FRIGHT && guard_check(&ep, NULL, &bare, NULL) == 1);      /* its episode cards and its page: one title, one rule */
+    clk += 1; guard_watch(bb.id, "Walking Tall"); clk += 1;
+    CHECK(guard_watched(bb.id) == 1 && guard_check(&bb, NULL, &bare, NULL) == 1);             /* watching it does not undo a hiding: only they can, and only from the same menu */
+    char hn[300]; CHECK(guard_hide_names(hn, sizeof hn) == 1 && strstr(hn, "Walking Tall") && strstr(hn, "Frightening scenes"));
+    CHECK(guard_skip_names(hn, sizeof hn) == 0);                                             /* and it is not one of the titles kept OUT: the two kinds are listed apart */
+    clk += 1; guard_hide_set(bb.id, "Walking Tall", -1); clk += 1;                           /* shown again: the same row, pressed again */
+    CHECK(guard_hidden(bb.id) == -1 && guard_personal_shelves() == 0 && guard_check(&bb, NULL, &bare, NULL) == 0); }
+  /* the whole guard switched off is the one thing that outranks their own hiding: with the rules down nothing on this app
+     keeps any card back, so a title they hid is shown until the guard is switched on again — and it is still hidden,
+     which is what its Settings row and its card's menu say. (The alternative, a card staying blurred on a page where the
+     guard is off, reads as a bug rather than as a rule.) */
+  { Item hh = mkid("tt7010001", "The Quiet House", "A family moves into an old house.", "Drama");
+    GuardConf on = cf(1, 1), off = cf(0, 1);
+    guard_hide_set(hh.id, "The Quiet House", PG_FRIGHT); clk += 1;
+    sset("guardMode", "blur");
+    CHECK(guard_check(&hh, NULL, &on, NULL) == 1);
+    sset("guardMode", "off"); clk += 1;
+    CHECK(guard_check(&hh, NULL, &off, NULL) == 0 && guard_hidden(hh.id) == PG_FRIGHT);
+    sset("guardMode", "blur"); clk += 1;
+    CHECK(guard_check(&hh, NULL, &on, NULL) == 1 && guard_hidden(hh.id) == PG_FRIGHT);
+    clk += 1; guard_hide_set(hh.id, "The Quiet House", -1); clk += 1; }
+  { Item thin = mk("The Long Ride", "An accident leaves him angry: blood on his shirt, and a knife in his hand.", "Drama");
+    GuardConf bal = cf(1, 1); int sc[PG_CATS];
+    CHECK(guard_scores(&thin, NULL, &bal, sc) == 1 && sc[PG_VIOLENCE] == 1);   /* two words a plain drama says ("blood", "knife"), agreeing thinly: one step on the scale, no more */
+    CHECK(guard_check(&thin, NULL, &bal, NULL) == 0);                          /* and on its own it is no verdict, as it has always been */
+    guard_hide_set("tt6276914", "Walking Tall", PG_VIOLENCE); clk += 1;        /* they hid a different title, for Violence */
+    CHECK(guard_scores(&thin, NULL, &bal, sc) == 2 && sc[PG_VIOLENCE] == 2);   /* their concern lifts a shelf that had already spoken, one step and no further */
+    CHECK(guard_check(&thin, NULL, &bal, NULL) == 1);                          /* corroboration: that step is what a balanced look keeps back on */
+    Item quiet = mk("A Quiet Sunday", "Two neighbours share tea and talk about the garden.", "Drama");
+    CHECK(guard_check(&quiet, NULL, &bal, NULL) == 0);                         /* nothing spoke about any shelf: their list never guards a title by itself, which is what keeps a short list from running away */
+    clk += 1; guard_hide_set("tt6276914", "Walking Tall", -1); clk += 1;       /* and taking their hiding back takes this with it: the title stands as it did before */
+    CHECK(guard_check(&thin, NULL, &bal, NULL) == 0); }
+  /* the store's own bytes, read as they were written before this existed: an entry with no reason on it is the kind that
+     keeps a title OUT, and a name that happens to hold a bar is still its name */
+  { store_set("guardSkip", "imdb:tt0090001|Hidden For Other|other,imdb:tt0090002|Kept Out,imdb:tt0090003|A Name With | A Bar"); clk += 1;
+    CHECK(guard_hidden("imdb:tt0090001") == GUARD_HIDE_OTHER && guard_never("imdb:tt0090001") == 0);
+    CHECK(guard_never("imdb:tt0090002") == 1 && guard_hidden("imdb:tt0090002") == -1);
+    CHECK(guard_never("imdb:tt0090003") == 1 && guard_hidden("imdb:tt0090003") == -1);
+    char nm[200]; CHECK(guard_skip_names(nm, sizeof nm) == 2 && strstr(nm, "A Name With | A Bar") && strstr(nm, "Kept Out"));
+    char hn[200]; CHECK(guard_hide_names(hn, sizeof hn) == 1 && strstr(hn, "Hidden For Other") && strstr(hn, "Too scary for us"));
+    CHECK(guard_setaside_count() == 3);
+    CHECK(guard_start_again() >= 3);                                            /* Start again lets both kinds go, and says so in its count */
+    CHECK(guard_setaside_count() == 0 && store_get("guardSkip", "?")[0] == 0); }
+
   /* --- every reason, named: the verdict keeps the sources that carried it, strongest first, so the hero's line and a
          card's caption can say all of them instead of the loudest one (core/guard.c's guard_reasons, ui/report.c) --- */
   { ParGuide two; memset(&two, 0, sizeof two); two.n = 2;

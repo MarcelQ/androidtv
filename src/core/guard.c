@@ -270,6 +270,7 @@ const char *guard_why_name(int w) {
   if (w < PG_CATS) return CAT_EN[w]; /* (the guide's own words, the reviews' keys: the drawer wraps all of this in T()) */
   if (w < PG_CATS + GUARD_THEMES) return guard_theme_name(w - PG_CATS); /* a pack says its own name: a holiday guard reads "Pagan holidays", never "Frightening scenes" */
   if (w == GUARD_W_CERT) return "Its age rating";                      /* (said by nothing yet: what a certification will name on the card's tag) */
+  if (w == GUARD_W_USER) return "Too scary for us";                    /* their own hand named this one: the card says so in their words, and never makes it look like the engine's judgement */
   if (w >= GUARD_W_GTEXT(0) && w < GUARD_W_GTEXT(PG_CATS)) return CAT_EN[w - GUARD_W_GTEXT(0)]; /* the guide's sentences about this category: they say the category, because that is the heading they were written under */
   return "";
 }
@@ -365,11 +366,21 @@ static int guard_scores_w(const Item *it, const ParGuide *pg, const GuardConf *c
   if (cf->genres && *cf->genres) for (int g = 0; g < GUARD_GENRES; g++)
     if ((cf->cats & (1 << GG[g].cat)) && has_genre(cf->genres, GG[g].name) && has_genre(it->genres, GG[g].name))
       ev_add(&e[GG[g].cat], 2, EV_THIN, GUARD_W_CAT(GG[g].cat));        /* a genre the person keeps away: it agrees up to moderate, and never guards alone */
+  /* their hidden titles speak for the shelves they were hidden under — but for a title they did NOT hide, that is one
+     person's worry, not a source of evidence. So it only ever lifts a shelf something else has already spoken about, and
+     never opens one: no other title is kept back because they hid this one. Corroboration, one step of the scale and no
+     further, and the reason named on the card stays the engine's own — their list is a rule for that title and evidence
+     for the rest, never a standalone auto-guard, which is what keeps a short list from running away. (A title they hid
+     themselves is answered before it is ever weighed, and is weighed on its own sources.) */
+  int ps = guard_hidden(it->id) >= 0 ? 0 : guard_personal_shelves();
   int hi = 0;
   for (int c = 0; c < PG_CATS; c++) {
     out[c] = ev_score(&e[c]);
     if (src) src[c] = out[c] ? ev_src(&e[c], out[c]) : GUARD_W_NONE;
     if (sn) sn[c] = e[c].snd_n;                                         /* how many sources were sure of something here: the strict look asks whether anything agrees */
+    if (ps && (ps & (1 << c)) && out[c] > 0 && (cf->cats & (1 << c))) { /* their concern joins a shelf that had already spoken: it says a little more, and is one voice more agreeing */
+      if (sn) sn[c]++;
+      if (out[c] < 3) out[c]++; }
     if ((cf->cats & (1 << c)) && out[c] > hi) hi = out[c];
   }
   return hi;
@@ -423,12 +434,21 @@ void guard_guide(const char *id, const ParGuide *g) {
   Gp *e = gp_find(tt); if (!e) { e = &GP[GPpos]; GPpos = (GPpos + 1) % GP_N; if (GPn < GP_N) GPn++; memset(e, 0, sizeof *e); snprintf(e->tt, sizeof e->tt, "%s", tt); } /* (an empty report of its own: weighed again with nothing in it, so its words and genres alone decide) */
   e->g = *g; e->have = 1; gc_forget(tt); } /* its verdict is made again, this time with the report */
 
-/* ---- the titles kept out of the guard by hand (their card's menu says so): guardSkip, "imdb:tt..|Name" apart on
-   commas. The name rides along only so Settings can say what is kept out; nothing else reads it, and a title with a
-   comma in its name keeps its place — only the rest of its name is not shown there ---- */
+/* ---- the titles the person set aside by hand, from their own card's menu. Two kinds, in one list, because it is one
+    list of titles they decided about (guardSkip, "imdb:tt..|Name" apart on commas — and for the second kind, with the
+    shelf they chose for it on the end: "imdb:tt..|Name|violence"). KEPT OUT carries no shelf: "never guard this title",
+    and its picture and words are its own everywhere. HID carries one of the guide's five shelves or "other": the person
+    wants that title kept back, always, at full strength, whatever the rules and the strictness say — their rule about
+    their own title, not the engine's judgement about everybody's. The name rides along only so Settings can say what is
+    there; nothing else reads it, and a title with a comma in its name keeps its place — only the rest of its name is not
+    shown there. An entry with no shelf on it is the old kind, so what was set before this is still read. ---- */
 #define GS_N 40
-typedef struct { char id[SB_ID]; char nm[72]; } Gs;
+typedef struct { char id[SB_ID]; char nm[72]; int sh; } Gs; /* sh: -1 kept out of the guard, 0..PG_CATS-1 hidden under that shelf of the guide's, GUARD_HIDE_OTHER hidden for their own reason */
 static Gs GS[GS_N]; static int GSn; static char GSR[900]; static double gsAt; static int gsGen;
+static const char *const GSHELF_TOK[PG_CATS + 1] = { "nudity", "violence", "language", "drugs", "fright", "other" }; /* the store's own words for a shelf, never translated: they are a key, not a label */
+static int gs_tok_shelf(const char *p, size_t n) { /* the shelf a stored entry names, -1 when it names none (the old kind of entry, and any word that is not one of these) */
+  for (int i = 0; i <= PG_CATS; i++) if (n == strlen(GSHELF_TOK[i]) && !strncmp(p, GSHELF_TOK[i], n)) return i;
+  return -1; }
 static void gr_forget(const char *id);   /* its "shown clear" is let go (with the reveal table, below) */
 static void gs_sync(void) {
   if (gsAt && app_now() - gsAt < 0.5) return;
@@ -439,37 +459,72 @@ static void gs_sync(void) {
   while (*p && GSn < GS_N) {
     while (*p == ' ' || *p == ',') p++;
     if (!*p) break;
-    const char *e = strchr(p, ','), *end = e ? e : p + strlen(p), *bar = NULL;
-    for (const char *q = p; q < end; q++) if (*q == '|') { bar = q; break; } /* (its name ends where the next entry begins) */
-    size_t idn = (size_t)((bar ? bar : end) - p);
-    if (idn && idn < sizeof GS[0].id) { snprintf(GS[GSn].id, sizeof GS[GSn].id, "%.*s", (int)idn, p); GS[GSn].nm[0] = 0;
-      if (bar) { size_t nn = (size_t)(end - bar - 1); if (nn >= sizeof GS[0].nm) nn = sizeof GS[0].nm - 1; memcpy(GS[GSn].nm, bar + 1, nn); GS[GSn].nm[nn] = 0; }
+    const char *e = strchr(p, ','), *end = e ? e : p + strlen(p), *bar = NULL, *bar2 = NULL;
+    for (const char *q = p; q < end; q++) if (*q == '|') { if (!bar) bar = q; bar2 = q; } /* (its name ends where the next entry begins; a second bar is the shelf it hides for) */
+    size_t idn = (size_t)((bar ? bar : end) - p), nn;
+    if (idn && idn < sizeof GS[0].id) { snprintf(GS[GSn].id, sizeof GS[GSn].id, "%.*s", (int)idn, p); GS[GSn].nm[0] = 0; GS[GSn].sh = -1;
+      const char *ne = end;                                       /* its name runs to the entry's end, unless a shelf's word stands at the end of it */
+      if (bar2 && bar2 != bar) { int sh = gs_tok_shelf(bar2 + 1, (size_t)(end - bar2 - 1));
+        if (sh >= 0) { ne = bar2; GS[GSn].sh = sh; } }            /* (a third field that is no shelf's word is part of the name after all: an old entry, read exactly as it was) */
+      if (bar) { nn = (size_t)(ne - (bar + 1)); if (nn >= sizeof GS[0].nm) nn = sizeof GS[0].nm - 1;
+        memcpy(GS[GSn].nm, bar + 1, nn); GS[GSn].nm[nn] = 0; }
       GSn++; }
     p = e ? e + 1 : end; } }
+static int gs_find(const char *id) { /* its place in the list, -1 when it is not in it (a card and its page: one title) */
+  for (int i = 0; i < GSn; i++) if (!strcmp(GS[i].id, id)) return i;
+  char tt[16]; if (!guard_tt(id, tt, sizeof tt)) return -1;
+  for (int i = 0; i < GSn; i++) { char o[16]; if (guard_tt(GS[i].id, o, sizeof o) && !strcmp(o, tt)) return i; }
+  return -1; }
 int guard_never(const char *id) {
   if (!id || !*id) return 0;
   gs_sync();
-  for (int i = 0; i < GSn; i++) if (!strcmp(GS[i].id, id)) return 1;
-  char tt[16]; if (!guard_tt(id, tt, sizeof tt)) return 0;
-  for (int i = 0; i < GSn; i++) { char o[16]; if (guard_tt(GS[i].id, o, sizeof o) && !strcmp(o, tt)) return 1; } /* (its page and its cards: one title, one answer) */
-  return 0; }
-int guard_skip_save(char *out, size_t cap) { /* what is kept out, as the store holds it; how many */
+  int i = gs_find(id);
+  return i >= 0 && GS[i].sh < 0; }
+int guard_hidden(const char *id) {  /* this title hidden by their own hand: the shelf they chose for it, -1 when it is not hidden (or is kept out, which is the other kind of the same list) */
+  if (!id || !*id) return 0;
+  gs_sync();
+  int i = gs_find(id);
+  return i >= 0 && GS[i].sh >= 0 ? GS[i].sh : -1; }
+int guard_personal_shelves(void) {  /* which shelves their hidden titles speak for, as a bitmask: for other titles this is corroboration and nothing more */
+  gs_sync(); int m = 0;
+  for (int i = 0; i < GSn; i++) if (GS[i].sh >= 0 && GS[i].sh < PG_CATS) m |= 1 << GS[i].sh;
+  return m; }
+int guard_skip_save(char *out, size_t cap) { /* what is there, as the store holds it; how many. Its shape, apart on
+      commas: "id|Name" for a title kept OUT of the guard, and "id|Name|shelf" for one hidden, their reason on the end */
   out[0] = 0;
-  for (int i = 0; i < GSn; i++) { size_t l = strlen(out); char nm[80]; snprintf(nm, sizeof nm, "%s%s", GS[i].nm[0] ? "|" : "", GS[i].nm);
+  for (int i = 0; i < GSn; i++) { size_t l = strlen(out); char nm[112];
+    snprintf(nm, sizeof nm, "%s%s%s%s", GS[i].nm[0] ? "|" : "", GS[i].nm[0] ? GS[i].nm : "",
+             GS[i].sh >= 0 ? "|" : "", GS[i].sh >= 0 ? GSHELF_TOK[GS[i].sh > PG_CATS ? PG_CATS : GS[i].sh] : "");
     if (l + strlen(GS[i].id) + strlen(nm) + 2 > cap) break;
     snprintf(out + l, cap - l, "%s%s%s", l ? "," : "", GS[i].id, nm); }
   return GSn; }
-int guard_skip_names(char *out, size_t cap) { /* their names, for Settings: how many, those without room counted too */
-  gs_sync(); out[0] = 0;
-  for (int i = 0; i < GSn; i++) { const char *nm = GS[i].nm[0] ? GS[i].nm : GS[i].id; size_t l = strlen(out);
-    if (l + strlen(nm) + 3 > cap) break;
+int guard_skip_names(char *out, size_t cap) { /* the titles kept OUT by hand, for Settings: how many of that kind, those without room counted too (the hidden ones are the other kind, and the row under it names them) */
+  gs_sync(); int n = 0; out[0] = 0;
+  for (int i = 0; i < GSn; i++) { if (GS[i].sh >= 0) continue; n++; const char *nm = GS[i].nm[0] ? GS[i].nm : GS[i].id; size_t l = strlen(out);
+    if (l + strlen(nm) + 3 > cap) continue;
     snprintf(out + l, cap - l, "%s%s", l ? ", " : "", nm); }
-  return GSn; }
-void guard_skip_set(const char *id, const char *name, int on) { /* this title out of the guard, or back in it */
+  return n; }
+int guard_setaside_count(void) { /* everything the person set aside by hand over a single title, either kind: what "Start again" lets go */
+  gs_sync(); return GSn; }
+int guard_hide_names(char *out, size_t cap) { /* the titles hidden by hand, each with the reason it was hidden for: how many, those without room counted too */
+  gs_sync(); int n = 0; out[0] = 0;
+  for (int i = 0; i < GSn; i++) { if (GS[i].sh < 0) continue; n++;
+    const char *nm = GS[i].nm[0] ? GS[i].nm : GS[i].id; char why[48]; snprintf(why, sizeof why, " (%s)", guard_shelf_name(GS[i].sh));
+    size_t l = strlen(out);
+    if (l + strlen(nm) + strlen(why) + 3 > cap) continue;
+    snprintf(out + l, cap - l, "%s%s%s", l ? ", " : "", nm, why); }
+  return n; }
+const char *guard_shelf_name(int shelf) { /* what the person called it: their own words for their own reason, the guide's words for a shelf of the guide's (T() at the draw). The picker says "Other (too scary for us)"; the card says it shorter, because it is a tag on a picture */
+  if (shelf == GUARD_HIDE_OTHER) return "Too scary for us";
+  if (shelf < 0 || shelf >= PG_CATS) return "";
+  return CAT_EN[shelf]; }
+void guard_skip_set(const char *id, const char *name, int on) { /* this title out of the guard, or back in it. One list, two
+   kinds: pressing this on a title they had hidden replaces that hide, and hiding a title they had kept out replaces that
+   — the last thing they chose about their own title is what stands, and the card's menu says which of the two it is */
   if (!id || !*id) return;
   gs_sync();
   Gs keep[GS_N], add; int n = 0; memset(&add, 0, sizeof add); memset(keep, 0, sizeof keep);
-  if (on) { snprintf(add.id, sizeof add.id, "%s", id); if (name) snprintf(add.nm, sizeof add.nm, "%s", name); }
+  if (on) { snprintf(add.id, sizeof add.id, "%s", id); if (name) snprintf(add.nm, sizeof add.nm, "%s", name); add.sh = -1; }
   for (int i = 0; i < GSn && n < GS_N; i++) { char tt[16], o[16];
     int same = !strcmp(GS[i].id, id) || (guard_tt(id, tt, sizeof tt) && guard_tt(GS[i].id, o, sizeof o) && !strcmp(tt, o));
     if (same) { if (on && add.id[0]) { keep[n++] = add; add.id[0] = 0; } continue; } /* the one it was: its place in the list, its new name */
@@ -480,6 +535,21 @@ void guard_skip_set(const char *id, const char *name, int on) { /* this title ou
   snprintf(GSR, sizeof GSR, "%s", s); /* the store's own words, taken as they were just written */
   if (!on) gr_forget(id); /* back into the guard: what it was shown clear once does not keep it clear now */
   memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* every verdict is made again: one title left the guard, another came back */
+void guard_hide_set(const char *id, const char *name, int shelf) { /* this title hidden for that shelf, or (shelf -1) back under the engine's rules alone */
+  if (!id || !*id) return;
+  gs_sync();
+  Gs keep[GS_N], add; int n = 0; memset(&add, 0, sizeof add); memset(keep, 0, sizeof keep);
+  if (shelf >= 0) { snprintf(add.id, sizeof add.id, "%s", id); if (name) snprintf(add.nm, sizeof add.nm, "%s", name); add.sh = shelf; }
+  for (int i = 0; i < GSn && n < GS_N; i++) { char tt[16], o[16];
+    int same = !strcmp(GS[i].id, id) || (guard_tt(id, tt, sizeof tt) && guard_tt(GS[i].id, o, sizeof o) && !strcmp(tt, o));
+    if (same) { if (shelf >= 0 && add.id[0]) { keep[n++] = add; add.id[0] = 0; } continue; } /* the one it was: its place in the list, its new reason */
+    keep[n++] = GS[i]; }
+  if (shelf >= 0 && add.id[0] && n < GS_N) keep[n++] = add;
+  GSn = 0; for (int i = 0; i < n; i++) GS[GSn++] = keep[i];
+  gsAt = 0; char s[900]; guard_skip_save(s, sizeof s); store_set("guardSkip", s); gsGen++;
+  snprintf(GSR, sizeof GSR, "%s", s);
+  if (shelf < 0) gr_forget(id); /* back under the rules: what it was shown clear once does not keep it clear now */
+  memset(GC, 0, sizeof GC); GCn = GCpos = 0; } /* every verdict is made again: this one title's rule came or went, and the shelves their other titles are weighed with moved */
 
 /* ---- the titles kept CLEAR because this person has WATCHED them (their ask, 2026-12-06: "Only if it's watched then it
    should stay unhidden"). A guard that keeps back the picture of a title they have already sat through is not protecting
@@ -552,6 +622,19 @@ int guard_check(const Item *it, const ParGuide *pg, const GuardConf *cf, int *wh
   if (why) *why = GUARD_W_NONE;
   if (!it || !it->id[0] || !cf || !cf->mode) return 0;
   if (guard_never(it->id)) return 0; /* the person keeps this one out of it: no card of it is ever blurred or taken away */
+  /* the person HID this one themselves, from its own card's menu (their ask, 2026-12-06: a "Hide this title" with the
+     shelf they choose for it). For that title this is not a weighing at all: it is their rule about their own title,
+     always on and at full strength, whatever the strictness is set to and whatever its report says — and watching it,
+     or asking to see it at the card, does not undo it. Only they can, the same way they set it. Its reason is named as
+     theirs on the card, so a card they hid is never mistaken for one the engine worked out. */
+  int hid = guard_hidden(it->id);
+  if (hid >= 0) {
+    Gc *h = gc_find(it->id);
+    if (!h) { h = &GC[GCpos]; GCpos = (GCpos + 1) % GC_N; if (GCn < GC_N) GCn++; snprintf(h->id, sizeof h->id, "%s", it->id); }
+    h->guarded = 1; h->why = cf->why ? GUARD_W_USER : GUARD_W_NONE; h->nwhy = cf->why ? 1 : 0; if (h->nwhy) h->whys[0] = GUARD_W_USER;
+    h->haspg = pg != NULL; h->age = -2;                  /* (never weighed with a certificate: this verdict is nobody's engineering, so none belongs to it) */
+    if (why) *why = h->why;
+    return 1; }
   if (guard_watched(it->id)) return 0; /* they have watched it: keeping its picture back would hide their own viewing, not protect them */
   if (!pg) pg = guard_pg_have(it->id); /* the report the app already has for it: the drawer asks with nothing in hand */
   const char *gn = cf->genres ? cf->genres : ""; /* (the blocked genres are compared, never copied: a card weighed many times a frame) */
@@ -687,7 +770,7 @@ static void gr_forget(const char *id) {
 int guard_ask_open(const Item *it, const ParGuide *pg) {
   if (!it || !it->id[0]) return 0;
   GuardConf g; guard_conf(&g); if (!g.mode) return 0;
-  if (guard_watched(it->id)) return 0;
+  if (guard_hidden(it->id) < 0 && guard_watched(it->id)) return 0; /* they have watched it: there is nothing to show them first. A title they hid themselves is the exception: their hiding stands, and the card is shown clear before it opens */
   if (guard_reveal_at(it->id)) return 0;
   int w = GUARD_W_NONE; if (!guard_check(it, pg, &g, &w)) return 0;
   guard_reveal(it->id, 1);
@@ -718,5 +801,5 @@ int guard_start_again(void) {
   GSn = 0; gsAt = 0; GSR[0] = 0; store_set("guardSkip", ""); gsGen++; /* every title kept out by hand is back inside the guard */
   GCWn = 0; gcwAt = 0; GCWR[0] = 0; store_set("guardClear", "");      /* and every title watched clear of its history is back under it */
   memset(GC, 0, sizeof GC); GCn = GCpos = 0;                          /* and every verdict is made again, with nothing set aside */
-  fprintf(stderr, "[guard] start again: %d shown clear, %d watched and %d kept out let go; its rules are untouched\n", shown, watched, kept);
+  fprintf(stderr, "[guard] start again: %d shown clear, %d watched and %d set aside let go; its rules are untouched\n", shown, watched, kept);
   return shown + watched + kept; }
