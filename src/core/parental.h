@@ -6,6 +6,7 @@
    and because the category names say nothing about what a title actually shows — only those sentences do. */
 #ifndef SB_PARENTAL_H
 #define SB_PARENTAL_H
+#include <stddef.h>                                           /* size_t: a caller's own buffer is named by a couple of functions here, and this header used to get it by courtesy of another one */
 #define PG_CATS 5
 #define PG_VOTES 4                                    /* the report's own levels, in its own order: none, mild, moderate, severe */
 #define PG_TXTB 1536                                  /* the sentences kept for one title. Measured over the corpus (tests/guard/corpus): 95 of 107 titles carry them, 744 bytes a title on average, 1396 the most a title holds and 690 the most one category does — so this is what the source writes, not a number picked out of the air */
